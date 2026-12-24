@@ -8,6 +8,7 @@ import { getItems, getItemPotBalances, type PrepaymentItemView } from "@/lib/que
 import { CategoryIcon } from "@/components/category-icon";
 import { groupPaidCapped, itemOverallStatus, ITEM_OVERALL_LABEL } from "@/lib/prepayments/item-ui";
 import { formatEuro, todayIso } from "@/lib/utils";
+import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab, type TripType } from "@/lib/trip-vocab";
 import type { PrepaymentPoolBalance } from "@/lib/queries/prepayments";
 import type { BalanceRow } from "@/lib/queries/balances";
@@ -18,7 +19,7 @@ export default async function BalancePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [rows, bordkasseRows, plan, poolBalances, trip, charterPaid, items, itemPot] = await Promise.all([
+  const [rows, bordkasseRows, plan, poolBalances, trip, charterPaid, items, itemPot, surpluses] = await Promise.all([
     getBalances(id),
     getBordkasseOnlyBalances(id),
     getPlan(id),
@@ -27,6 +28,7 @@ export default async function BalancePage({
     getCharterPaidTotal(id),
     getItems(id),
     getItemPotBalances(id),
+    getSurpluses(id),
   ]);
 
   const tripType: TripType = trip?.trip_type === "other" ? "other" : "sailing";
@@ -86,6 +88,14 @@ export default async function BalancePage({
       )}
 
       <BordkasseTable rows={tableRows} sum={sum} hasPlan={hasPlan || hasItems} tripType={tripType} />
+      <p className="mb-4 text-xs text-ink-soft">Auf der Schuldenseite als bezahlt abgehakte Beträge sind eingerechnet.</p>
+
+      {surpluses.length > 0 && (
+        <p className="mb-4 rounded-md bg-paper-soft px-3 py-2 text-xs text-ink-soft">
+          Wer bei einer Anzahlung mehr als den eigenen Anteil gezahlt hat, bekommt den Mehrbetrag hier in der{" "}
+          {vocab.kitty} gutgeschrieben. Die Person, die das Geld bekommen hat, gleicht ihn aus.
+        </p>
+      )}
 
       {/* Reise-Posten: dritter Topf neben Bordkasse und Anzahlung (PR4b). */}
       {hasItems && (
@@ -100,7 +110,12 @@ export default async function BalancePage({
           people={rows.map((r) => ({
             person_id: r.person_id,
             name: r.display_name,
-            itemBalance: itemPot.get(r.person_id) ?? 0,
+            // Der Mehrbetrag steht in der Bordkasse, nicht mehr in diesem Topf.
+            itemBalance:
+              (itemPot.get(r.person_id) ?? 0) -
+              surpluses
+                .filter((s) => s.item_id)
+                .reduce((a, s) => a + (s.person_id === r.person_id ? s.amount : s.advancer_id === r.person_id ? -s.amount : 0), 0),
             total: r.balance,
           }))}
         />

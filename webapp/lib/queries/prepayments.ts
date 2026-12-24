@@ -3,6 +3,7 @@
  * Spec: docs/prepayments.md
  */
 
+import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { cache } from "react";
 import { readClient } from "@/lib/supabase/read-client";
 import type { PrepaymentSplitMethod } from "@/lib/validation/prepayment-schema";
@@ -382,11 +383,8 @@ async function planNavShow(tripId: string, viewer: NavViewer): Promise<boolean> 
   const openFor = (personId: string): number => {
     const totalSoll = sollByPerson.get(personId) ?? 0;
     if (totalSoll <= 0) return 0;
-    return tranches.reduce((sum, t) => {
-      const soll = (totalSoll * t.percent) / 100;
-      const paid = paidByKey.get(`${t.id}::${personId}`) ?? 0;
-      return sum + Math.max(0, soll - paid);
-    }, 0);
+    const netted = netPersonRates(totalSoll, tranches, (tid) => paidByKey.get(`${tid}::${personId}`) ?? 0);
+    return [...netted.values()].reduce((sum, r) => sum + r.open, 0);
   };
 
   if (!isManager) {
@@ -406,3 +404,15 @@ async function planNavShow(tripId: string, viewer: NavViewer): Promise<boolean> 
   return anyCrewOpen || anyPending || advancerOwes;
 }
 
+
+/** Personen, die bewusst nicht in der Anzahlung sind (`trip_members.in_prepayment`). */
+export async function getPlanExclusions(tripId: string): Promise<string[]> {
+  const supabase = await readClient();
+  const { data, error } = await supabase
+    .from("trip_members")
+    .select("person_id")
+    .eq("trip_id", tripId)
+    .eq("in_prepayment", false);
+  if (error) throw new Error(`Auswahl zur Anzahlung konnte nicht geladen werden: ${error.message}`);
+  return (data ?? []).map((r) => r.person_id as string);
+}

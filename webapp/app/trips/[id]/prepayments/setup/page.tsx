@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
-import { getPlan, getCabinTypes, getTranches, getObligations } from "@/lib/queries/prepayments";
+import { getPlan, getCabinTypes, getTranches, getObligations, getPlanExclusions } from "@/lib/queries/prepayments";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { type TripType } from "@/lib/trip-vocab";
@@ -12,7 +12,7 @@ export default async function PrepaymentSetupPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [trip, members, person, admin, plan, cabins, tranches, obligations] = await Promise.all([
+  const [trip, members, person, admin, plan, cabins, tranches, obligations, excludedIds] = await Promise.all([
     getTrip(id),
     getTripMembers(id),
     getCurrentPerson(),
@@ -21,6 +21,7 @@ export default async function PrepaymentSetupPage({
     getCabinTypes(id),
     getTranches(id),
     getObligations(id),
+    getPlanExclusions(id),
   ]);
   if (!trip) return null;
 
@@ -45,6 +46,7 @@ export default async function PrepaymentSetupPage({
         plan={plan}
         cabins={cabins}
         tranches={tranches}
+        excludedIds={excludedIds}
         obligations={obligations}
       />
     </main>

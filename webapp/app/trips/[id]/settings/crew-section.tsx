@@ -28,6 +28,7 @@ export function CrewSection({
   endDate,
   presenceBlindCount = 0,
   tripType = "sailing",
+  joinOptions = { hasPlan: false, items: [] },
 }: {
   tripId: string;
   members: TripMemberRow[];
@@ -38,6 +39,8 @@ export function CrewSection({
   /** Buchungen mit anwesenheitsblinder Aufteilung (Crewwechsel-Warnung). */
   presenceBlindCount?: number;
   tripType?: TripType;
+  /** Zahlungen, in die eine neue Person aufgenommen werden kann. */
+  joinOptions?: JoinOptions;
 }) {
   const vocab = tripVocab(tripType);
   const [showForm, setShowForm] = useState(members.length === 0);
@@ -254,6 +257,7 @@ export function CrewSection({
           startDate={startDate}
           endDate={endDate}
           vocab={vocab}
+          joinOptions={joinOptions}
           onClose={closeAddForm}
         />
       )}
@@ -268,20 +272,37 @@ export function CrewSection({
  * in CrewSection (immer gemountet), überlebte der „ok"-Status das Zuklappen
  * und die leere Maske zeigte beim nächsten Öffnen wieder „✓ Hinzugefügt.".
  */
+export interface JoinOptions {
+  hasPlan: boolean;
+  items: { id: string; label: string }[];
+}
+
 function AddMemberForm({
   tripId,
   startDate,
   endDate,
   vocab,
+  joinOptions,
   onClose,
 }: {
   tripId: string;
   startDate: string;
   endDate: string;
   vocab: TripVocab;
+  joinOptions: JoinOptions;
   onClose: () => void;
 }) {
   const [state, formAction, pending] = useActionState(inviteMember, initial);
+  // React setzt das Formular nach jeder Action zurück, auch nach einem Fehler.
+  // defaultChecked aus dem State stellt die Haken dabei wieder her.
+  const [joined, setJoined] = useState<Set<string>>(() => new Set());
+  const toggleJoin = (key: string, on: boolean) =>
+    setJoined((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
 
   // Nach reinem Erfolg kurz „✓ Hinzugefügt." zeigen, dann zuklappen. Bei einer
   // Warnung (z.B. Einladungs-Mail fehlgeschlagen) bleibt die Maske offen, bis
@@ -310,6 +331,27 @@ function AddMemberForm({
       </div>
 
       <input type="hidden" name="trip_id" value={tripId} />
+
+      {(joinOptions.hasPlan || joinOptions.items.length > 0) && (
+        <fieldset className="rounded-md border border-rule bg-paper p-3 text-sm">
+          <legend className="px-1 font-medium">Bei welchen Zahlungen ist die Person dabei?</legend>
+          <input type="hidden" name="join_choice" value="1" />
+          <p className="mb-1 text-xs text-ink-soft">Ohne Haken zahlt sie dort nicht mit.</p>
+          {joinOptions.hasPlan && (
+            <label className="flex min-h-[44px] items-center gap-3">
+              <input type="hidden" name="join_plan_asked" value="1" />
+              <input type="checkbox" name="join_prepayment" defaultChecked={joined.has("plan")} onChange={(e) => toggleJoin("plan", e.target.checked)} className="h-5 w-5 accent-primary" />
+              <span>{vocab.prepayment}</span>
+            </label>
+          )}
+          {joinOptions.items.map((item) => (
+            <label key={item.id} className="flex min-h-[44px] items-center gap-3">
+              <input type="checkbox" name="join_item" value={item.id} defaultChecked={joined.has(item.id)} onChange={(e) => toggleJoin(item.id, e.target.checked)} className="h-5 w-5 accent-primary" />
+              <span className="min-w-0 truncate">{item.label}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
       <div>
         <label htmlFor="email" className="block text-sm font-medium">

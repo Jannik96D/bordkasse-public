@@ -25,6 +25,8 @@ export interface RateInput {
   paid: number;
   /** Betrag einer noch nicht bestätigten Selbstmeldung (0 = keine). */
   pending: number;
+  /** Meldung auf DIESER Rate selbst; Default = `pending`. Weicht ab, wenn eine Meldung anteilig verrechnet wurde. */
+  ownPending?: number;
   overdue: boolean;
 }
 
@@ -42,7 +44,7 @@ export interface PersonRow {
   soll: number;
   paid: number;
   pending: number;
-  /** Σ je Rate max(0, Soll − bezahlt): eine Überzahlung deckt keine andere Rate. */
+  /** Σ je Rate max(0, Soll − bezahlt), nach Verrechnung (lib/prepayments/net-rates.ts). */
   open: number;
   status: ItemCellStatus;
   overdue: boolean;
@@ -57,11 +59,14 @@ export interface PersonRow {
  */
 export function buildRateRow(r: RateInput, allowWhilePending: boolean): RateRow {
   const open = round2(Math.max(0, r.soll - r.paid));
+  const own = r.ownPending ?? r.pending;
+  const unreported = open - r.pending;
   return {
     ...r,
     open,
-    status: itemCellStatus(r.soll, r.paid, r.pending),
-    actionable: open > EPS && (allowWhilePending || r.pending <= EPS),
+    // Eine nur anteilig angerechnete fremde Meldung macht die Rate nicht „gemeldet".
+    status: itemCellStatus(r.soll, r.paid, own > EPS || unreported <= EPS ? r.pending : 0),
+    actionable: open > EPS && (allowWhilePending || (own <= EPS && unreported > EPS)),
   };
 }
 
@@ -77,8 +82,8 @@ export function buildPersonRow(args: {
   const paid = round2(rates.reduce((s, r) => s + r.paid, 0));
   const pending = round2(rates.reduce((s, r) => s + r.pending, 0));
   const open = round2(rates.reduce((s, r) => s + r.open, 0));
-  // Überzahlung einer Rate wird NICHT gegen eine offene andere verrechnet
-  // (der Skipper entscheidet über „Überschuss umbuchen") → bleibt sichtbar.
+  // Die Raten kommen bereits verrechnet an (net-rates.ts); was hier noch
+  // überzahlt ist, wird nirgends gebraucht und bleibt sichtbar.
   const overpaidAny = rates.some((r) => r.status === "overpaid");
   const cappedPaid = rates.reduce((s, r) => s + Math.min(r.paid, r.soll), 0);
   const status: ItemCellStatus = overpaidAny ? "overpaid" : itemCellStatus(soll, cappedPaid, pending);

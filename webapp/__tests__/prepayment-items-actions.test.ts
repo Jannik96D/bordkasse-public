@@ -896,3 +896,46 @@ describe("recordItemProviderPayment — Empfänger → Anbieter", () => {
     expect(fake.rows("transactions")).toHaveLength(0);
   });
 });
+
+describe("Wer ist dabei? (z. B. eine Person bucht den Flug selbst)", () => {
+  const soll = (f: ReturnType<typeof setupFake>, itemId: string) =>
+    Object.fromEntries(
+      f.tables.prepayment_item_obligations.filter((o) => o.item_id === itemId).map((o) => [o.person_id, o.amount]),
+    );
+  const item = (extra: Record<string, unknown>) =>
+    payloadFd({ trip_id: TRIP, id: ITEM, category_id: CAT, label: "Flüge", total_amount: "300", split_type: "gleichmaessig", ...extra });
+
+  it("verteilt nur auf die Ausgewählten", async () => {
+    const f = setupFake(baseTables());
+    const res = await saveItem({ status: "idle" }, item({ participant_ids: [ANNA, BEN, SKIPPER] }));
+    expect(res.status).toBe("ok");
+    expect(soll(f, ITEM)).toEqual({ [ANNA]: 100, [BEN]: 100, [SKIPPER]: 100 });
+  });
+
+  const gleichverteilt = () =>
+    withItem({
+      prepayment_items: [{ id: ITEM, trip_id: TRIP, category_id: CAT, label: "Flüge", total_amount: 300, due_date: null, payee_person_id: SKIPPER, split_type: "gleichmaessig", sort_order: 0 }],
+      prepayment_item_obligations: [ANNA, BEN, SKIPPER].map((p) => ({ item_id: ITEM, trip_id: TRIP, person_id: p, amount: 100 })),
+    });
+
+  it("später Dazugekommene bleiben draußen, auch bei „neu verteilen“", async () => {
+    const f = setupFake(gleichverteilt());
+    const res = await saveItem({ status: "idle" }, item({ participant_ids: [ANNA, BEN, SKIPPER], redistribute: true }));
+    expect(res.status).toBe("ok");
+    expect(soll(f, ITEM)[CLARA]).toBeUndefined();
+  });
+
+  it("eine geänderte Auswahl verteilt neu; wer schon gezahlt hat, behält eine 0-€-Zeile", async () => {
+    const f = setupFake(gleichverteilt());
+    f.tables.transactions.push({ id: KEY2, trip_id: TRIP, item_id: ITEM, type: "credit", credit_from: BEN, credit_to: SKIPPER, amount: 100, confirmed_at: "2027-01-01", deleted_at: null });
+    const res = await saveItem({ status: "idle" }, item({ participant_ids: [ANNA, SKIPPER] }));
+    expect(res.status).toBe("ok");
+    expect(soll(f, ITEM)).toEqual({ [ANNA]: 150, [SKIPPER]: 150, [BEN]: 0 });
+  });
+
+  it("Fremde und leere Auswahl werden abgelehnt", async () => {
+    setupFake(baseTables());
+    expect((await saveItem({ status: "idle" }, item({ participant_ids: [STRANGER] }))).status).toBe("error");
+    expect((await saveItem({ status: "idle" }, item({ participant_ids: [] }))).status).toBe("error");
+  });
+});

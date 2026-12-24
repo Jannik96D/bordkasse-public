@@ -17,7 +17,6 @@ import {
   getPrepaymentPoolBalances,
 } from "@/lib/queries/prepayments";
 import { getSimplifiedDebts } from "@/lib/queries/balances";
-import { getSettledDebtKeys, debtKey } from "@/lib/queries/settled-debts";
 import type { TripProgressSignals } from "@/lib/calc/trip-progress";
 
 type Client = Awaited<ReturnType<typeof readClient>>;
@@ -47,14 +46,12 @@ export async function getTripProgressSignals(
     poolBalances,
     expenseCount,
     simplified,
-    settledKeys,
   ] = await Promise.all([
     getPlan(tripId),
     getCharterPaidTotal(tripId),
     getPrepaymentPoolBalances(tripId),
     countBordkasseExpenses(supabase, tripId),
     getSimplifiedDebts(tripId),
-    getSettledDebtKeys(tripId),
   ]);
 
   // "Charter" = es existiert ein Anzahlungsplan. Einzige Wahrheit — kein
@@ -66,11 +63,8 @@ export async function getTripProgressSignals(
   const crewPrepaymentsComplete =
     poolBalances.length > 0 && poolBalances.every((b) => b.balance >= -0.005);
 
-  // all_debts_settled in TS (RPC ist nur service_role; simplify_debts +
-  // settled_debts sind für authenticated freigegeben).
-  const allDebtsSettled = simplified.every((d) =>
-    settledKeys.has(debtKey(d.from_person_id, d.to_person_id, d.amount)),
-  );
+  // Abgehakte Zahlungen sind in simplify_debts schon abgezogen (0063).
+  const allDebtsSettled = simplified.length === 0;
 
   return {
     startDate,

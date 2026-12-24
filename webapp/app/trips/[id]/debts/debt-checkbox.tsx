@@ -22,6 +22,7 @@ export function DebtCheckbox({
   amount,
   initialSettled,
   canToggle,
+  settlementId,
 }: {
   tripId: string;
   fromPersonId: string;
@@ -29,6 +30,8 @@ export function DebtCheckbox({
   amount: number;
   initialSettled: boolean;
   canToggle: boolean;
+  /** Nur bei bereits abgehakten Zahlungen. */
+  settlementId?: string;
 }) {
   const [optimisticSettled, setOptimisticSettled] = useOptimistic(initialSettled);
   const [pending, startTransition] = useTransition();
@@ -51,6 +54,7 @@ export function DebtCheckbox({
             toPersonId,
             amount,
             settled: next,
+            settlementId,
           });
           if (!res.ok) {
             // useOptimistic fällt nach dem Transition-Ende automatisch auf

@@ -695,7 +695,7 @@ describe("replaceMember — F2/F3/F5/F7: Aufräumen im klassischen Pfad", () => 
     mockedAuth.mockResolvedValue({ ok: true, personId: ACTOR_ID } as never);
   });
 
-  it("setzt den Settlement-Marker, räumt settled_debts auf und überträgt is_skipper", async () => {
+  it("setzt den Settlement-Marker, löscht keine abgehakten Zahlungen und überträgt is_skipper", async () => {
     const calls: Call[] = [];
     mockedAdminClient.mockReturnValue(
       makeSupabase(calls, [CONFIRMED_PAYMENT], { oldIsSkipper: true }) as never,
@@ -707,8 +707,8 @@ describe("replaceMember — F2/F3/F5/F7: Aufräumen im klassischen Pfad", () => 
     // F2 — ohne den Marker bliebe die Crew auf der veralteten
     // Abrechnungsmail sitzen (resendSettlement ist sonst gesperrt).
     expect(calls.some((c) => c.table === "rpc:mark_post_settlement_change")).toBe(true);
-    // F3 — Häkchen einer Person, die es im Törn nicht mehr gibt.
-    expect(calls.some((c) => c.table === "settled_debts" && c.op === "delete")).toBe(true);
+    // 0063: abgehakte Zahlungen sind Geld (die Buchungsspur blockt den Wechsel).
+    expect(calls.some((c) => c.table === "settled_debts" && c.op === "delete")).toBe(false);
     // PR5: auch die Posten-Erinnerungen von A werden geräumt (Pendant F7).
     expect(calls.some((c) => c.table === "prepayment_item_reminder_log" && c.op === "delete")).toBe(true);
     // F5 — Co-Skipper-Rechte müssen mitwandern, sonst steht die Crew ohne

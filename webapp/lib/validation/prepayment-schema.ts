@@ -61,6 +61,8 @@ export const PlanSchema = z
     whatsapp_template: z.string().trim().max(2000).optional().or(z.literal("")),
     cabin_types: z.array(CabinTypeInput).default([]),
     obligations: z.array(ObligationInput).default([]),
+    /** Wer zahlt mit (gleichmäßig/zeitanteilig)? Fehlt das Feld, gilt der gespeicherte Stand. */
+    participant_ids: z.array(Uuid).min(1, "Bitte mindestens eine Person auswählen.").max(200).optional(),
   })
   .refine(
     (d) => d.split_method !== "kojen" || d.cabin_types.length > 0,
@@ -110,7 +112,8 @@ export const RecordPaymentSchema = z.object({
   note: z.string().trim().max(120).optional().or(z.literal("")),
   /** Bei Überzahlung: optional zweite Tranche, auf die der Rest umgebucht wird. */
   overflow_tranche_id: Uuid.optional().nullable(),
-  idempotency_key: Uuid.optional(),
+  // Pflicht: ohne Schlüssel bucht ein zweiter Versuch doppelt.
+  idempotency_key: z.string({ error: "Technischer Schlüssel fehlt. Bitte Seite neu laden." }).uuid("Technischer Schlüssel fehlt. Bitte Seite neu laden."),
 });
 
 export const ReplaceMemberSchema = z
@@ -192,6 +195,11 @@ export const SaveItemSchema = z.object({
   split_type: ItemSplitTypeSchema,
   /** Nur für „individuell": Betrag pro Person. */
   obligations: z.array(ItemObligationInput).max(200).default([]),
+  /**
+   * Wer ist dabei (gleichmäßig/zeitanteilig)? Wer z. B. seinen Flug selbst
+   * bucht, fehlt hier und bekommt kein Soll.
+   */
+  participant_ids: z.array(Uuid).min(1, "Bitte mindestens eine Person auswählen.").max(200).optional(),
   /**
    * Soll aus der aktuellen Crew neu verteilen, obwohl sich Betrag/Aufteilung
    * nicht geändert haben (z. B. nach einem Crewzuwachs). Ohne das Flag lässt

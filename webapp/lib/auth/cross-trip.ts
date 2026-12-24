@@ -119,7 +119,7 @@ export async function personHasBookingTrace(
     .is("transactions.deleted_at", null);
   if (opts.excludeItemParticipants) partQuery = partQuery.is("transactions.item_id", null);
 
-  const [txRes, partRes, payeeRes] = await Promise.all([
+  const [txRes, partRes, payeeRes, settledRes] = await Promise.all([
     supabase
       .from("transactions")
       .select("*", { count: "exact", head: true })
@@ -137,6 +137,14 @@ export async function personHasBookingTrace(
       .select("id", { count: "exact", head: true })
       .eq("trip_id", tripId)
       .eq("payee_person_id", personId),
+    // Abgehakte Zahlungen (0063) zählen in der Bilanz wie eine Gutschrift —
+    // ohne Mitgliedschaft verschwände das Geld aus der Bilanzsumme.
+    supabase
+      .from("settled_debts")
+      .select("id", { count: "exact", head: true })
+      .eq("trip_id", tripId)
+      .eq("applies", true)
+      .or(`from_person_id.eq.${personId},to_person_id.eq.${personId}`),
   ]);
 
   // FAIL-CLOSED (Grill-Fund P7): ein verschluckter Query-Fehler lieferte
@@ -147,12 +155,12 @@ export async function personHasBookingTrace(
   // bleiben: Σ Bilanz ≠ 0 auf Dauer, `all_debts_settled` nie wahr, der Törn
   // dauerhaft nicht purgebar. Im Zweifel lieber „hat eine Spur" melden und
   // den Wechsel ablehnen.
-  if (txRes.error || partRes.error || payeeRes.error) {
+  if (txRes.error || partRes.error || payeeRes.error || settledRes.error) {
     console.error(
       "[bordkasse:db] personHasBookingTrace:",
-      txRes.error?.message ?? partRes.error?.message ?? payeeRes.error?.message,
+      txRes.error?.message ?? partRes.error?.message ?? payeeRes.error?.message ?? settledRes.error?.message,
     );
     return true;
   }
-  return (txRes.count ?? 0) > 0 || (partRes.count ?? 0) > 0 || (payeeRes.count ?? 0) > 0;
+  return (txRes.count ?? 0) > 0 || (partRes.count ?? 0) > 0 || (payeeRes.count ?? 0) > 0 || (settledRes.count ?? 0) > 0;
 }

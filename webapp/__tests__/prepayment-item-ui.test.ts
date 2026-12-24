@@ -192,6 +192,7 @@ describe("buildSaveItemPayload", () => {
     payeeId: "p",
     splitType: "gleichmaessig",
     amounts: {},
+    participants: ["a", "b"],
     redistribute: true,
     sortOrder: 2,
   };

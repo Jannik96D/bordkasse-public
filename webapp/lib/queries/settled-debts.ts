@@ -1,27 +1,27 @@
 import { readClient } from "@/lib/supabase/read-client";
 
+export interface SettledPayment {
+  id: string;
+  from_person_id: string;
+  to_person_id: string;
+  amount: number;
+}
+
 /**
- * Liefert alle settled-Markierungen eines Trips als Set von Schlüsseln
- * `${fromPersonId}|${toPersonId}|${amount}` (amount auf 2 Nachkommastellen
- * gerundet, damit Vergleich mit simplify_debts-Output stabil ist).
+ * Abgehakte Zahlungen eines Törns. Sie zählen in Bilanz und Schuldenplan als
+ * echte Zahlung (Migration 0063) — `simplify_debts` liefert nur noch den Rest.
  */
-export async function getSettledDebtKeys(tripId: string): Promise<Set<string>> {
+export async function getSettledPayments(tripId: string): Promise<SettledPayment[]> {
   const supabase = await readClient();
   const { data, error } = await supabase
     .from("settled_debts")
-    .select("from_person_id, to_person_id, amount")
-    .eq("trip_id", tripId);
+    .select("id, from_person_id, to_person_id, amount")
+    .eq("trip_id", tripId)
+    .eq("applies", true)
+    .order("settled_at");
 
-  if (error || !data) return new Set();
+  // Fail-loud: ein stilles [] sähe aus, als wäre nie etwas bezahlt worden.
+  if (error) throw new Error(`Abgehakte Zahlungen konnten nicht geladen werden: ${error.message}`);
 
-  return new Set(
-    data.map(
-      (r) =>
-        `${r.from_person_id}|${r.to_person_id}|${Number(r.amount).toFixed(2)}`,
-    ),
-  );
-}
-
-export function debtKey(fromId: string, toId: string, amount: number): string {
-  return `${fromId}|${toId}|${amount.toFixed(2)}`;
+  return (data ?? []).map((r) => ({ ...r, amount: Number(r.amount) }));
 }

@@ -404,8 +404,8 @@ const features: Feature[] = [
           bezahlt, überfällig oder gemeldet, aber unbestätigt) und dem Betrag.
           „Einzahlung erfassen“ öffnet ein Fenster, in dem du die
           Einzahlung einträgst; sind mehrere Raten offen, fragt die App
-          zuerst, für welche. Überschuss kann automatisch auf die nächste
-          Rate übertragen werden. Ein Tipp auf den Namen klappt die Zeile zu
+          zuerst, für welche. Zu viel Gezahltes wird automatisch mit
+          offenen Raten verrechnet, sonst mit der Bordkasse. Ein Tipp auf den Namen klappt die Zeile zu
           den Raten auf (1. Anzahlung, Endzahlung …), jede mit eigenem
           Status und eigenem Knopf. Über die <strong>Glocke</strong>{" "}
           <TextIcon icon={Bell} /> in der Zeile schickt der Skipper eine
@@ -472,6 +472,11 @@ const features: Feature[] = [
         <p className="mt-2">
           Löschen lässt sich eine weitere Zahlung im Dialog „Bearbeiten“, und
           nur, solange noch keine Zahlung daran hängt.
+        </p>
+        <p className="mt-2">
+          „Wer ist dabei?“ legt fest, wer einen Anteil zahlt, etwa wenn jemand
+          den Flug selbst bucht. Kommt später eine Person zur Crew, entscheidet
+          der Skipper beim Hinzufügen, bei welchen Zahlungen sie dabei ist.
         </p>
       </>
     ),

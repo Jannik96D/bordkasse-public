@@ -13,6 +13,7 @@
  * erzeugt keine Doppelbuchung, der Server meldet `duplicate`.
  */
 
+import { useSubmitKey } from "@/lib/prepayments/submit-key";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
@@ -44,7 +45,11 @@ function useItemAction(onClose: () => void, successMessage: string) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  function run(action: (prev: ItemActionState, fd: FormData) => Promise<ItemActionState>, fd: FormData) {
+  function run(
+    action: (prev: ItemActionState, fd: FormData) => Promise<ItemActionState>,
+    fd: FormData,
+    done: () => void = () => {},
+  ) {
     setError(null);
     startTransition(async () => {
       let res: ItemActionState;
@@ -57,10 +62,18 @@ function useItemAction(onClose: () => void, successMessage: string) {
         return;
       }
       if (res.status === "error") {
+        if (res.keyUsed) {
+          done();
+          toast.show(res.message, { variant: "error" });
+          onClose();
+          router.refresh();
+          return;
+        }
         setError(res.message);
         return;
       }
-      toast.show(res.status === "ok" && res.duplicate ? "Schon erfasst — nichts doppelt gebucht." : successMessage, {
+      done();
+      toast.show(res.status === "ok" && res.duplicate ? "Schon beim ersten Versuch gespeichert — nichts doppelt gebucht." : successMessage, {
         variant: res.status === "ok" && res.duplicate ? "info" : "success",
       });
       onClose();
@@ -191,7 +204,7 @@ export function ItemPaymentModal({
   soll: number;
   paid: number;
 }) {
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const submitKey = useSubmitKey(`item:${mode}:${itemId}:${mode === "record" ? personId : ""}:${paid}`);
   const [amount, setAmount] = useState(() => formatAmount(Math.max(0, soll - paid)));
   const [date, setDate] = useState(todayIso());
   const [note, setNote] = useState("");
@@ -215,8 +228,8 @@ export function ItemPaymentModal({
     fd.set("amount", formatAmount(parsed));
     fd.set("date", date);
     fd.set("note", note);
-    fd.set("idempotency_key", idempotencyKey);
-    run(mode === "self" ? submitItemSelfPayment : recordItemPayment, fd);
+    fd.set("idempotency_key", submitKey.key);
+    run(mode === "self" ? submitItemSelfPayment : recordItemPayment, fd, submitKey.done);
   }
 
   return (
@@ -247,8 +260,8 @@ export function ItemPaymentModal({
       />
       {parsed !== null && parsed > open + 0.005 && (
         <p role="status" className="mt-3 rounded-md bg-paper-soft px-3 py-2 text-xs text-ink-soft">
-          Das sind {formatEuro(parsed - open)} mehr als das Soll. Der Mehrbetrag bleibt hier stehen und wird als
-          „überzahlt“ angezeigt — er muss anschließend zurückgezahlt werden.
+          Das sind {formatEuro(parsed - open)} mehr als das Soll. Der Mehrbetrag wird als „überzahlt“ angezeigt und
+          in der Bilanz verrechnet.
         </p>
       )}
       <Footer
@@ -275,7 +288,7 @@ export function ItemProviderPaymentModal({
   total,
   providerPaid,
 }: ModalBase & { total: number; providerPaid: number }) {
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const submitKey = useSubmitKey(`item-provider:${itemId}:${providerPaid}`);
   const open = Math.max(0, total - providerPaid);
   const [amount, setAmount] = useState(() => formatAmount(open));
   const [date, setDate] = useState(todayIso());
@@ -295,8 +308,8 @@ export function ItemProviderPaymentModal({
     fd.set("amount", formatAmount(parsed));
     fd.set("date", date);
     fd.set("description", description);
-    fd.set("idempotency_key", idempotencyKey);
-    run(recordItemProviderPayment, fd);
+    fd.set("idempotency_key", submitKey.key);
+    run(recordItemProviderPayment, fd, submitKey.done);
   }
 
   return (

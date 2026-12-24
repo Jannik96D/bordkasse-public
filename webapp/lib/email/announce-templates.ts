@@ -199,9 +199,9 @@ export function renderItemAnnouncePayeeMail(p: ItemAnnouncePayeeParams): { html:
 export interface PlanCrewTranche {
   label: string;
   amount: number;
-  /** Bereits BESTÄTIGT gezahlt für diese Rate (vom Aufrufer per allocateCoverage verteilt). */
+  /** Bereits BESTÄTIGT gezahlt für diese Rate (nach Verrechnung, netRates). */
   paid?: number;
-  /** Gemeldet, wartet auf Bestätigung (ebenfalls per allocateCoverage verteilt). */
+  /** Gemeldet, wartet auf Bestätigung (ebenfalls verrechnet). */
   pending?: number;
   /** Formatierte Crewfrist (3 Tage vor der Charterfrist, mit Clamp). */
   crewDue: string;

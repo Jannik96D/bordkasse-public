@@ -15,6 +15,7 @@
  * die Pushes (additiv, docs/push-notifications.md).
  */
 
+import { netRates } from "@/lib/prepayments/net-rates";
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { sendMails, type MailMessage } from "@/lib/email/send";
@@ -565,17 +566,6 @@ export async function sendPlanAnnouncement(
     ]);
     if (paidRes.error) return loadError("Zahlungen", paidRes.error.message);
     if (pendRes.error) return loadError("Selbstmeldungen", pendRes.error.message);
-    const planTrancheIds = new Set((trRes.data ?? []).map((t) => t.id as string));
-    const sumBy = (rows: { tranche_id: unknown; person_id: unknown }[], val: (r: Record<string, unknown>) => number) => {
-      const m = new Map<string, number>();
-      for (const r of rows as Record<string, unknown>[]) {
-        if (!r.tranche_id || !planTrancheIds.has(r.tranche_id as string)) continue;
-        m.set(r.person_id as string, (m.get(r.person_id as string) ?? 0) + val(r));
-      }
-      return m;
-    };
-    const paidBy = sumBy(paidRes.data ?? [], (r) => Number(r.paid_amount));
-    const pendingBy = sumBy(pendRes.data ?? [], (r) => Number(r.amount));
     if (!trip.ok) return loadError("Törn", trip.message);
     if (planRes.error) return loadError("Anzahlungsplan", planRes.error.message);
     if (!planRes.data) return { ...EMPTY, error: "Kein Anzahlungsplan vorhanden." };
@@ -605,15 +595,32 @@ export async function sendPlanAnnouncement(
     const weroId = normalizeWeroId(planRes.data.wero_id as string | null);
     const appUrl = prepaymentsUrl(args.tripId);
     const crewDue = (due: string) => crewDueLabel(due, args.todayIso) ?? formatDeDate(due);
-    // Zahlungen/Meldungen nach Fälligkeit auf die Raten verteilen (Über-
-    // zahlung einer Rate deckt die nächste), Ausgabe in Anzeige-Reihenfolge.
+    // Zahlungen zählen für ihre Rate, Überschüsse decken offene Raten (netRates,
+    // dieselbe Regel wie in der App).
+    const byTranchePerson = (rows: Record<string, unknown>[], col: string) => {
+      const m = new Map<string, number>();
+      for (const r of rows) {
+        const key = `${r.tranche_id}::${r.person_id}`;
+        m.set(key, (m.get(key) ?? 0) + Number(r[col]));
+      }
+      return m;
+    };
+    const paidByRate = byTranchePerson(paidRes.data ?? [], "paid_amount");
+    const pendingByRate = byTranchePerson(pendRes.data ?? [], "amount");
     const dueOrder = tranches.map((t, i) => ({ t, i })).sort((a, b) => a.t.due.localeCompare(b.t.due) || a.i - b.i);
     const crewRates = (personId: string, total: number) => {
       const shares = trancheShares(total, tranches.map((t) => t.percent));
-      const cov = allocateCoverage(dueOrder.map((d) => shares[d.i]), paidBy.get(personId) ?? 0, pendingBy.get(personId) ?? 0);
-      const byIndex = new Map(dueOrder.map((d, k) => [d.i, cov[k]]));
+      const netted = netRates(
+        tranches.map((t, i) => ({
+          key: t.id,
+          soll: shares[i],
+          paid: paidByRate.get(`${t.id}::${personId}`) ?? 0,
+          pending: pendingByRate.get(`${t.id}::${personId}`) ?? 0,
+          dueDate: t.due,
+        })),
+      );
       return tranches.map((t, i) => {
-        const c = byIndex.get(i)!;
+        const c = netted.get(t.id)!;
         return { label: t.label, amount: shares[i], paid: c.paid, pending: c.pending, crewDue: crewDue(t.due) };
       });
     };

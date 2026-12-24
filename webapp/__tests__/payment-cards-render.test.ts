@@ -213,10 +213,14 @@ describe("Plan-Karte und weitere Zahlung teilen dieselben Elemente (PR8b)", () =
     }
   });
   it("gleicher Überzahlungs-Hinweis", () => {
-    const over = renderPlan({ payments: [{ trip_id: "t", tranche_id: "tr1", person_id: ANNA, paid_amount: 250 }] });
+    // Mehr als der gesamte Anteil (500 €) — ein Überschuss nur auf Rate 1 würde verrechnet.
+    const over = renderPlan({ payments: [{ trip_id: "t", tranche_id: "tr1", person_id: ANNA, paid_amount: 600 }] });
     expect(over).toContain("zu viel bezahlt");
     const overItem = renderItems({ items: [{ ...item, cells: [{ person_id: JAN, soll: 180, paid: 200, pending: 0, status: "overpaid" }, item.cells[1]] }] });
-    expect(overItem).toContain("zu viel bezahlt");
+    // Der eigene Mehrbetrag der vorstreckenden Person (Jannik) wird nicht verrechnet.
+    expect(overItem).not.toContain("zu viel bezahlt");
+    const otherOver = renderItems({ items: [{ ...item, cells: [item.cells[0], { ...item.cells[1], soll: 180, paid: 200, status: "overpaid" as const }] }] });
+    expect(otherOver).toContain("zu viel bezahlt");
   });
 });
 

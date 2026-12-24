@@ -25,6 +25,7 @@ import {
   type CharterReminderTranche,
 } from "@/lib/email/charter-reminder-template";
 import { toCrewDueDate, formatDeDate } from "@/lib/prepayments/dates";
+import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { round2 } from "@/lib/utils";
 import { appOrigin } from "@/lib/auth/origin";
 
@@ -118,7 +119,12 @@ async function sendCrewReminder(
 
   const advancerName = advancer?.display_name ?? "der Skipper";
 
-  const [{ data: obl }, { data: tranches }, { data: paymentRows }] = await Promise.all([
+  const [
+    { data: obl, error: oblErr },
+    { data: tranches, error: trErr },
+    { data: paymentRows, error: payErr },
+    { data: pendingRows, error: pendErr },
+  ] = await Promise.all([
     supabase
       .from("prepayment_obligations")
       .select("total_amount")
@@ -136,7 +142,16 @@ async function sendCrewReminder(
       .select("tranche_id, paid_amount")
       .eq("trip_id", args.tripId)
       .eq("person_id", args.personId),
+    supabase
+      .from("v_prepayment_pending")
+      .select("tranche_id, amount")
+      .eq("trip_id", args.tripId)
+      .eq("person_id", args.personId),
   ]);
+  // Ohne Zahlungsdaten nicht mahnen.
+  if (oblErr || trErr || payErr || pendErr) {
+    return { ok: false, message: "Zahlungsdaten konnten nicht geladen werden.", reason: "send_failed" };
+  }
 
   const totalSoll = Number(obl?.total_amount ?? 0);
   const paidByTranche = new Map<string, number>();
@@ -144,24 +159,30 @@ async function sendCrewReminder(
     if (r.tranche_id) paidByTranche.set(r.tranche_id, Number(r.paid_amount));
   }
 
+  // Verrechnet wie in der App; bereits Gemeldetes wird nicht erneut gefordert.
+  const netted = netPersonRates(
+    totalSoll,
+    tranches ?? [],
+    (tid) => paidByTranche.get(tid) ?? 0,
+    (tid) => (pendingRows ?? []).filter((r) => r.tranche_id === tid).reduce((s, r) => s + Number(r.amount), 0),
+  );
+
   const openTranches: ReminderTrancheItem[] = [];
   for (const t of tranches ?? []) {
     if (args.trancheId && t.id !== args.trancheId) continue;
-    const trancheSoll = (totalSoll * Number(t.percent)) / 100;
-    const paid = paidByTranche.get(t.id) ?? 0;
-    const open = trancheSoll - paid;
-    if (open > 0.005) {
+    const rate = netted.get(t.id)!;
+    if (rate.unreported > 0.005) {
       openTranches.push({
         label: t.label,
         due_date: formatDeDate(toCrewDueDate(t.due_date)),
-        amount_due: round2(open),
-        amount_total: round2(trancheSoll),
+        amount_due: rate.unreported,
+        amount_total: rate.soll,
       });
     }
   }
 
   if (openTranches.length === 0) {
-    return { ok: false, message: "Diese Person hat keine offenen Tranchen." };
+    return { ok: false, message: "Nichts anzumahnen: alles ist bezahlt oder schon gemeldet." };
   }
 
   const mail = renderPrepaymentReminderMail({
@@ -230,16 +251,6 @@ async function sendCharterReminder(
     .from("v_prepayment_payments")
     .select("tranche_id, person_id, paid_amount")
     .eq("trip_id", args.tripId);
-  const crewPaidByTranche = new Map<string, number>();
-  for (const r of paymentRows ?? []) {
-    if (r.tranche_id && r.person_id !== args.advancerPersonId) {
-      crewPaidByTranche.set(
-        r.tranche_id,
-        (crewPaidByTranche.get(r.tranche_id) ?? 0) + Number(r.paid_amount),
-      );
-    }
-  }
-
   // Σ Crewsoll pro Tranche aus prepayment_obligations × percent — OHNE den
   // Vorstrecker selbst (sein Anteil ist treuhänderisch, zählt nicht als
   // „Crew schuldet mir").
@@ -247,6 +258,20 @@ async function sendCharterReminder(
     .from("prepayment_obligations")
     .select("person_id, total_amount")
     .eq("trip_id", args.tripId);
+  // Crew-Eingänge je Rate NACH Verrechnung je Person (wie in der App).
+  const sollByPerson = new Map<string, number>((obls ?? []).map((o) => [o.person_id, Number(o.total_amount)]));
+  const crewIds = new Set<string>([...sollByPerson.keys(), ...(paymentRows ?? []).map((r) => r.person_id as string)]);
+  crewIds.delete(args.advancerPersonId);
+  const crewPaidByTranche = new Map<string, number>();
+  for (const id of crewIds) {
+    const netted = netPersonRates(sollByPerson.get(id) ?? 0, tranches ?? [], (tid) =>
+      (paymentRows ?? [])
+        .filter((r) => r.person_id === id && r.tranche_id === tid)
+        .reduce((s, r) => s + Number(r.paid_amount), 0),
+    );
+    for (const [tid, rate] of netted) crewPaidByTranche.set(tid, (crewPaidByTranche.get(tid) ?? 0) + Math.min(rate.paid, rate.soll));
+  }
+
   const crewSollTotal = (obls ?? [])
     .filter((o) => o.person_id !== args.advancerPersonId)
     .reduce((s, o) => s + Number(o.total_amount), 0);

@@ -257,3 +257,36 @@ describe("Löschen sitzt im Bearbeiten-Dialog der weiteren Zahlung", () => {
     expect(textBtn("Löschen")).toBeUndefined();
   });
 });
+
+describe("Netzabbruch beim Erfassen", () => {
+  const sentKey = (call: number) => ((recordPayment.mock.calls[call] as unknown[])[1] as FormData).get("idempotency_key");
+  const openDialog = () => {
+    // 1. Rate ist bezahlt: der Zeilen-Knopf öffnet direkt die Endzahlung.
+    click(byLabel(/^Einzahlung erfassen: Anna, Yachtanzahlung/));
+  };
+  const save = async () => { await act(async () => { byLabel(/Speichern/)!.click(); }); };
+
+  it("Dialog bleibt offen; auch nach erneutem Öffnen geht derselbe Schlüssel raus", async () => {
+    recordPayment.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    mount(plant());
+    openDialog();
+    await save();
+    expect(document.body.textContent).toContain("Keine Verbindung");
+    click(byLabel(/Abbrechen/));
+    openDialog();
+    await save();
+    expect(sentKey(0)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sentKey(1)).toBe(sentKey(0));
+  });
+
+  it("verbrauchter Schlüssel: Dialog schließt, der nächste Versuch bekommt einen neuen", async () => {
+    recordPayment.mockResolvedValueOnce({ status: "error", keyUsed: true, message: "schon gespeichert" } as never);
+    mount(plant());
+    openDialog();
+    await save();
+    expect(byLabel(/Speichern/)).toBeUndefined();
+    openDialog();
+    await save();
+    expect(sentKey(1)).not.toBe(sentKey(0));
+  });
+});
