@@ -1,6 +1,6 @@
 -- pgTAP zu 0068: Überschuss aus der Anzahlung landet in der Bordkasse.
 BEGIN;
-SELECT plan(14);
+SELECT plan(15);
 
 INSERT INTO persons(id, display_name) VALUES ('63630000-0000-4000-8000-000000000001', 'Vor'), ('63630000-0000-4000-8000-000000000002', 'Alt'), ('63630000-0000-4000-8000-000000000003', 'Neu');
 INSERT INTO trips(id, name, start_date, end_date, skipper_id)
@@ -82,6 +82,23 @@ SELECT results_eq(
 SELECT is(pg_temp.bal('63630000-0000-4000-8000-000000000003'), 80.00, 'steht in der Bordkasse');
 UPDATE prepayment_item_obligations SET amount = 0 WHERE item_id = '63630000-0000-4000-8000-000000000030';
 SELECT is(pg_temp.bal('63630000-0000-4000-8000-000000000003'), 200.00, 'Soll 0: alles zurück');
+
+-- Rückzahlungen der vorstreckenden Person sind keine eigene Einzahlung.
+DELETE FROM transactions WHERE trip_id = '63630000-0000-4000-8000-000000000010';
+DELETE FROM prepayment_items WHERE trip_id = '63630000-0000-4000-8000-000000000010';
+DELETE FROM prepayment_obligations WHERE trip_id = '63630000-0000-4000-8000-000000000010';
+UPDATE prepayment_plan SET advancer_person_id = '63630000-0000-4000-8000-000000000001' WHERE trip_id = '63630000-0000-4000-8000-000000000010';
+INSERT INTO prepayment_obligations(trip_id, person_id, total_amount)
+  SELECT '63630000-0000-4000-8000-000000000010', ('63630000-0000-4000-8000-00000000000' || n)::uuid, 50 FROM generate_series(1, 3) n;
+INSERT INTO transactions(trip_id, type, date, description, amount, credit_from, credit_to, tranche_id, confirmed_at)
+  SELECT '63630000-0000-4000-8000-000000000010', 'credit', d::date, 'x', a,
+         ('63630000-0000-4000-8000-00000000000' || f)::uuid, ('63630000-0000-4000-8000-00000000000' || t)::uuid,
+         '63630000-0000-4000-8000-000000000021', now()
+  FROM (VALUES ('2026-03-01', 50, 1, 1), ('2026-03-02', 150, 2, 1), ('2026-03-02', 150, 3, 1),
+               ('2026-03-03', 100, 1, 2), ('2026-03-04', 100, 1, 3)) v(d, a, f, t);
+SELECT is_empty(
+  $$SELECT person_id FROM v_surplus WHERE trip_id = '63630000-0000-4000-8000-000000000010'$$,
+  'Alles zurückgezahlt: kein Mehrbetrag, auch nicht bei der vorstreckenden Person');
 
 SELECT * FROM finish();
 ROLLBACK;

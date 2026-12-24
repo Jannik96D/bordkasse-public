@@ -167,7 +167,7 @@ ALTER TABLE settled_debts DROP CONSTRAINT IF EXISTS settled_debts_unique;
 -- Kontolöschung oder während „Speichern" fehlen Zeilen, das darf keine
 -- Schulden erzeugen. Bis 5 ct sind Rundung.
 CREATE OR REPLACE VIEW v_surplus AS
-WITH pool_tx AS (
+WITH pool_all AS (
   SELECT *
   FROM transactions
   WHERE tranche_id IS NOT NULL
@@ -176,12 +176,28 @@ WITH pool_tx AS (
     AND deleted_at IS NULL
     AND confirmed_at IS NOT NULL
 ),
+-- Rückzahlung = Gegenrichtung zur ersten Zahlung zwischen den beiden. Sie ist
+-- keine eigene Einzahlung dessen, der zurücküberweist.
+pool_tx AS (
+  SELECT t.*,
+         t.credit_from <> t.credit_to AND COALESCE((
+           SELECT f.credit_from = t.credit_to
+           FROM pool_all f
+           WHERE f.trip_id = t.trip_id
+             AND ((f.credit_from = t.credit_from AND f.credit_to = t.credit_to)
+               OR (f.credit_from = t.credit_to AND f.credit_to = t.credit_from))
+           ORDER BY f.date, f.created_at, f.id
+           LIMIT 1
+         ), FALSE) AS is_refund
+  FROM pool_all t
+),
 pool_paid AS (
   SELECT trip_id,
          credit_from AS person_id,
          SUM(amount) AS paid,
          (array_agg(credit_to ORDER BY date DESC, created_at DESC))[1] AS receiver_id
   FROM pool_tx
+  WHERE is_refund IS NOT TRUE
   GROUP BY trip_id, credit_from
 ),
 plan_surplus AS (
@@ -199,8 +215,7 @@ plan_surplus AS (
     FROM pool_tx x
     WHERE x.trip_id = p.trip_id
       AND x.credit_to = p.person_id
-      AND x.credit_from = p.receiver_id
-      AND x.credit_from <> p.person_id
+      AND x.is_refund
   ) r ON TRUE
   WHERE p.paid - COALESCE(r.refunded, 0) - o.total_amount > 0.05
     AND p.person_id <> COALESCE(p.receiver_id, pl.advancer_person_id, tr.skipper_id)

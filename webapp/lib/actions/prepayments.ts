@@ -50,11 +50,11 @@ async function findEarlierSubmit(
   supabase: ReturnType<typeof createAdminClient>,
   tripId: string,
   keys: string[],
-  expected: { creditFrom: string; amount: number },
+  expected: { creditFrom: string; amount: number; trancheIds: string[] },
 ): Promise<PrepaymentState | null> {
   const { data, error } = await supabase
     .from("transactions")
-    .select("credit_from, amount, deleted_at")
+    .select("credit_from, amount, deleted_at, tranche_id")
     .eq("trip_id", tripId)
     .in("idempotency_key", keys);
   if (error) return { status: "error", message: dbErr(error, "Zahlung konnte nicht geprüft werden.") };
@@ -70,7 +70,8 @@ async function findEarlierSubmit(
     };
   }
   const sum = round2(data.reduce((s, r) => s + Number(r.amount), 0));
-  if (sum !== round2(expected.amount) || data.some((r) => r.credit_from !== expected.creditFrom)) {
+  const other = data.some((r) => r.credit_from !== expected.creditFrom || !expected.trancheIds.includes(r.tranche_id));
+  if (sum !== round2(expected.amount) || other) {
     return {
       status: "error",
       keyUsed: true,
@@ -147,15 +148,15 @@ export async function savePrepaymentPlan(
   // weiter unten überschriebe die echten Sollbeträge damit.
   let members: { person_id: string; on_board_from: string | null; on_board_to: string | null; in_prepayment: boolean | null }[] = [];
   let tripRow: { start_date: string; end_date: string } | null = null;
+  const membersRes = await supabase
+    .from("trip_members")
+    .select("person_id, on_board_from, on_board_to, in_prepayment")
+    .eq("trip_id", trip_id);
+  if (membersRes.error) {
+    return { status: "error", message: dbErr(membersRes.error, "Mitglieder konnten nicht geladen werden.") };
+  }
+  members = membersRes.data ?? [];
   if (split_method === "gleichmaessig" || split_method === "zeitanteilig") {
-    const membersRes = await supabase
-      .from("trip_members")
-      .select("person_id, on_board_from, on_board_to, in_prepayment")
-      .eq("trip_id", trip_id);
-    if (membersRes.error) {
-      return { status: "error", message: dbErr(membersRes.error, "Mitglieder konnten nicht geladen werden.") };
-    }
-    members = membersRes.data ?? [];
     const tripRes = await supabase
       .from("trips")
       .select("start_date, end_date")
@@ -403,10 +404,15 @@ export async function savePrepaymentPlan(
     .update({ prepayment_declined_at: null })
     .eq("id", trip_id);
 
-  if (parsed.data.participant_ids && (split_method === "gleichmaessig" || split_method === "zeitanteilig")) {
-    const chosen = parsed.data.participant_ids;
+  // Wer ist in der Anzahlung? Bei gleichmäßig/zeitanteilig die Auswahl aus dem
+  // Wizard, bei individuell/Kojen wer ein Soll hat (sonst bliebe ein früher
+  // abgewählter Haken stehen). Nur Abweichungen schreiben.
+  const byAmount = split_method === "individuell" || split_method === "kojen";
+  const holders = computedObligations.filter((o) => o.total_amount > 0).map((o) => o.person_id);
+  const inPlan = byAmount ? (holders.length > 0 ? holders : undefined) : parsed.data.participant_ids;
+  if (inPlan) {
     for (const m of members) {
-      const flag = chosen.includes(m.person_id);
+      const flag = inPlan.includes(m.person_id);
       if ((m.in_prepayment !== false) === flag) continue;
       const { error } = await supabase
         .from("trip_members")
@@ -414,21 +420,6 @@ export async function savePrepaymentPlan(
         .eq("trip_id", trip_id)
         .eq("person_id", m.person_id);
       if (error) return { status: "error", message: dbErr(error, "Auswahl konnte nicht gespeichert werden.") };
-    }
-  }
-
-  // Individuell/Kojen: wer ein Soll hat, ist in der Anzahlung. Sonst bliebe ein
-  // früher abgewählter Haken stehen und die Anbieter-Überweisung falsch verteilt.
-  if (split_method === "individuell" || split_method === "kojen") {
-    const holders = computedObligations.filter((o) => o.total_amount > 0).map((o) => o.person_id);
-    if (holders.length > 0) {
-      const { error: offErr } = await supabase.from("trip_members").update({ in_prepayment: false }).eq("trip_id", trip_id);
-      const { error: onErr } = await supabase
-        .from("trip_members")
-        .update({ in_prepayment: true })
-        .eq("trip_id", trip_id)
-        .in("person_id", holders);
-      if (offErr ?? onErr) return { status: "error", message: dbErr(offErr ?? onErr, "Auswahl konnte nicht gespeichert werden.") };
     }
   }
 
@@ -660,10 +651,11 @@ export async function recordPayment(
 
   // Zweiter Versuch nach abgerissener Antwort: VOR der Berechnung prüfen,
   // sonst zählte die schon gebuchte Zahlung beim Offen-Betrag mit.
+  const trancheIds = [tranche_id, overflow_tranche_id].filter((t): t is string => Boolean(t));
   const overflowKey = idempotency_key ? overflowKeyFor(idempotency_key) : undefined;
   const submitKeys = [idempotency_key, overflowKey].filter((k): k is string => Boolean(k));
   const earlier = submitKeys.length
-    ? await findEarlierSubmit(supabase, trip_id, submitKeys, { creditFrom: person_id, amount })
+    ? await findEarlierSubmit(supabase, trip_id, submitKeys, { creditFrom: person_id, amount, trancheIds })
     : null;
   if (earlier) {
     if (earlier.status !== "ok") return earlier;
@@ -744,6 +736,7 @@ export async function recordPayment(
       const raced = await findEarlierSubmit(supabase, trip_id, submitKeys, {
         creditFrom: person_id,
         amount,
+        trancheIds,
       });
       if (raced) return raced;
     }
@@ -1889,6 +1882,7 @@ export async function submitSelfPayment(
   const earlier = await findEarlierSubmit(supabase, trip_id, [idempotency_key], {
     creditFrom: auth.personId,
     amount,
+    trancheIds: [tranche_id],
   });
   if (earlier) return earlier;
 
@@ -1924,6 +1918,7 @@ export async function submitSelfPayment(
     const raced = await findEarlierSubmit(supabase, trip_id, [idempotency_key], {
       creditFrom: auth.personId,
       amount,
+      trancheIds: [tranche_id],
     });
     if (raced) return raced;
   }

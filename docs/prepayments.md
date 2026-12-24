@@ -377,6 +377,10 @@ Zwischenstand beim Speichern). Wer schon außerhalb der App zurückgezahlt hat,
 erfasst eine Gutschrift (mit oder ohne Rate). `v_balances` bleibt unverändert,
 weitere Zahlungen folgen derselben Regel (unten).
 
+Als Rückzahlung gilt eine Gutschrift mit Rate, die in Gegenrichtung zur
+ersten Zahlung zwischen den beiden läuft. Sie zählt nicht als Einzahlung
+der zurücküberweisenden Person.
+
 **Rundung:** Die letzte Rate ist Anteil minus die übrigen Raten.
 
 **Weitere Zahlungen:** Dieselbe Regel je weitere Zahlung (`credit_from`
