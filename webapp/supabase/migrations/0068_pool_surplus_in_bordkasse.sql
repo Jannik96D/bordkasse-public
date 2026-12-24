@@ -176,20 +176,37 @@ WITH pool_all AS (
     AND deleted_at IS NULL
     AND confirmed_at IS NOT NULL
 ),
--- Rückzahlung = Gegenrichtung zur ersten Zahlung zwischen den beiden. Sie ist
--- keine eigene Einzahlung dessen, der zurücküberweist.
+-- Rückzahlung = Gutschrift von der vorstreckenden Person an jemand anderen;
+-- sie ist keine eigene Einzahlung. Nur bei Altdaten mit gewechselter
+-- vorstreckender Person entscheidet die Richtung der ersten Zahlung des Paars.
+pool_holder AS (
+  SELECT tr.id AS trip_id, COALESCE(pl.advancer_person_id, tr.skipper_id) AS person_id
+  FROM trips tr
+  JOIN prepayment_plan pl ON pl.trip_id = tr.id
+),
+pool_self AS (
+  SELECT DISTINCT trip_id, credit_from AS person_id FROM pool_all WHERE credit_from = credit_to
+),
 pool_tx AS (
   SELECT t.*,
-         t.credit_from <> t.credit_to AND COALESCE((
-           SELECT f.credit_from = t.credit_to
-           FROM pool_all f
-           WHERE f.trip_id = t.trip_id
-             AND ((f.credit_from = t.credit_from AND f.credit_to = t.credit_to)
-               OR (f.credit_from = t.credit_to AND f.credit_to = t.credit_from))
-           ORDER BY f.date, f.created_at, f.id
-           LIMIT 1
-         ), FALSE) AS is_refund
+         CASE
+           WHEN t.credit_from IS NOT DISTINCT FROM t.credit_to THEN FALSE
+           WHEN t.credit_from = h.person_id AND NOT EXISTS (
+             SELECT 1 FROM pool_self x WHERE x.trip_id = t.trip_id AND x.person_id = t.credit_to) THEN TRUE
+           WHEN t.credit_to = h.person_id AND NOT EXISTS (
+             SELECT 1 FROM pool_self x WHERE x.trip_id = t.trip_id AND x.person_id = t.credit_from) THEN FALSE
+           ELSE COALESCE((
+             SELECT f.credit_from = t.credit_to
+             FROM pool_all f
+             WHERE f.trip_id = t.trip_id
+               AND ((f.credit_from = t.credit_from AND f.credit_to = t.credit_to)
+                 OR (f.credit_from = t.credit_to AND f.credit_to = t.credit_from))
+             ORDER BY f.date, f.created_at, f.id
+             LIMIT 1
+           ), FALSE)
+         END AS is_refund
   FROM pool_all t
+  LEFT JOIN pool_holder h ON h.trip_id = t.trip_id
 ),
 pool_paid AS (
   SELECT trip_id,
