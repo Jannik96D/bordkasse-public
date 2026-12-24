@@ -14,6 +14,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/auth/authz", () => ({
   requireSkipperOrAdmin: vi.fn(),
+  isAdmin: vi.fn(),
 }));
 
 import { removeMember, setSkipperRole, updateMember } from "@/lib/actions/trip-members";
@@ -42,8 +43,10 @@ function makeTripMemberSupabase(opts: {
   txCount?: number;
   participantCount?: number;
   obligationAmount?: number | null;
+  advancerId?: string | null;
+  planError?: boolean;
 }) {
-  const { tripRow = null, memberRow = null, txCount = 0, participantCount = 0, obligationAmount = null } = opts;
+  const { tripRow = null, memberRow = null, txCount = 0, participantCount = 0, obligationAmount = null, advancerId = null, planError = false } = opts;
   const calls: Call[] = [];
   const make = (table: string) => {
     let counting = false;
@@ -73,6 +76,10 @@ function makeTripMemberSupabase(opts: {
         return Promise.resolve({
           data: obligationAmount == null ? null : { total_amount: obligationAmount },
         });
+      }
+      if (table === "prepayment_plan") {
+        if (planError) return Promise.resolve({ data: null, error: { message: "boom" } });
+        return Promise.resolve({ data: advancerId ? { advancer_person_id: advancerId } : null });
       }
       return Promise.resolve({ data: null });
     };
@@ -170,7 +177,7 @@ describe("removeMember — trip_id-Filter + transaction_participants-Check (Fund
     ).toBe(true);
     expect(hasEqCall(calls, "prepayment_obligations", "trip_id", TRIP_ID)).toBe(true);
     expect(hasEqCall(calls, "prepayment_obligations", "person_id", PERSON_ID)).toBe(true);
-    // 0063: abgehakte Zahlungen sind Geld und werden nie mitgelöscht.
+    // 0068: abgehakte Zahlungen sind Geld und werden nie mitgelöscht.
     expect(calls.some((c) => c.table === "settled_debts" && c.method === "delete")).toBe(false);
   });
 
@@ -209,6 +216,49 @@ describe("removeMember — trip_id-Filter + transaction_participants-Check (Fund
 
     const res = await removeMember(MEMBER_ID, TRIP_ID);
     expect(res.ok).toBe(true);
+  });
+});
+
+describe("removeMember — Vorstrecker der Anzahlung (Slice 7)", () => {
+  beforeEach(() => {
+    mockedRequireSkipperOrAdmin.mockReset();
+    mockedAdminClient.mockReset();
+    mockedRequireSkipperOrAdmin.mockResolvedValue({ ok: true, personId: OWNER_ID });
+  });
+
+  it("lehnt das Entfernen des Vorstreckers ab", async () => {
+    const { supabase, calls } = makeTripMemberSupabase({
+      tripRow: { skipper_id: OWNER_ID },
+      memberRow: { person_id: PERSON_ID },
+      advancerId: PERSON_ID,
+    });
+    mockedAdminClient.mockReturnValue(supabase as never);
+    const res = await removeMember(MEMBER_ID, TRIP_ID);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.message).toContain("Vorstrecker");
+    expect(calls.some((c) => c.table === "trip_members" && c.method === "delete")).toBe(false);
+  });
+
+  it("Lesefehler beim Plan-Check: fail-closed, Person bleibt, kein Delete", async () => {
+    const { supabase, calls } = makeTripMemberSupabase({
+      tripRow: { skipper_id: OWNER_ID },
+      memberRow: { person_id: PERSON_ID },
+      planError: true,
+    });
+    mockedAdminClient.mockReturnValue(supabase as never);
+    const res = await removeMember(MEMBER_ID, TRIP_ID);
+    expect(res.ok).toBe(false);
+    expect(calls.some((c) => c.table === "trip_members" && c.method === "delete")).toBe(false);
+  });
+
+  it("entfernt ein normales Mitglied weiter, auch wenn ein anderer Vorstrecker eingetragen ist", async () => {
+    const { supabase } = makeTripMemberSupabase({
+      tripRow: { skipper_id: OWNER_ID },
+      memberRow: { person_id: PERSON_ID },
+      advancerId: OWNER_ID,
+    });
+    mockedAdminClient.mockReturnValue(supabase as never);
+    expect((await removeMember(MEMBER_ID, TRIP_ID)).ok).toBe(true);
   });
 });
 
@@ -268,6 +318,7 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       b.eq = self;
       b.neq = self;
       b.is = self;
+      b.in = self;
       b.ilike = self;
       b.update = self;
       b.upsert = self;
@@ -305,10 +356,14 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       { table: "trips", response: { data: { archived: false } } },
       // 1. Member-Lookup (Ghost, kein auth_user_id)
       { table: "trip_members", response: { data: { person_id: GHOST_ID, persons: { auth_user_id: null } } } },
-      // 2. trip_members-Felder-Update (on_board_from/to, is_alcoholic, note)
-      { table: "trip_members", response: { error: null } },
-      // 3. persons_private: bisherige E-Mail des Ghosts (isFirstEmail-Check)
+      // 2. Slice 3: bisherige E-Mail des Ghosts, VOR dem ersten Write gelesen
       { table: "persons_private", response: { data: null } },
+      // 2b. Slice 3: andere Törns des Ghosts (keine) → keine Zuständigkeitsprüfung nötig
+      { table: "trip_members", response: { data: [] } },
+      // 2c. Slice 3: Törns, deren Inhaber der Ghost ist (keine)
+      { table: "trips", response: { data: [] } },
+      // 3. trip_members-Felder-Update
+      { table: "trip_members", response: { error: null } },
       // 4. persons_private: gehört NEW_EMAIL schon zu einer anderen Person?
       //    Ja — REAL_ID, ebenfalls ein Ghost (auth_user_id null, sonst
       //    würde der Consent-Schutz vorher schon abbrechen).
@@ -347,10 +402,14 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       { table: "trips", response: { data: { archived: false } } },
       // 1. Member-Lookup (Ghost, kein auth_user_id)
       { table: "trip_members", response: { data: { person_id: GHOST_ID, persons: { auth_user_id: null } } } },
-      // 2. trip_members-Felder-Update
-      { table: "trip_members", response: { error: null } },
-      // 3. persons_private: bisherige E-Mail des Ghosts (isFirstEmail-Check)
+      // 2. Slice 3: bisherige E-Mail des Ghosts, VOR dem ersten Write gelesen
       { table: "persons_private", response: { data: null } },
+      // 2b. Slice 3: andere Törns des Ghosts (keine) → keine Zuständigkeitsprüfung nötig
+      { table: "trip_members", response: { data: [] } },
+      // 2c. Slice 3: Törns, deren Inhaber der Ghost ist (keine)
+      { table: "trips", response: { data: [] } },
+      // 3. trip_members-Felder-Update
+      { table: "trip_members", response: { error: null } },
       // 4. persons_private: NEW_EMAIL gehört REAL_ID, ebenfalls Ghost (kein auth_user_id)
       {
         table: "persons_private",
@@ -378,10 +437,14 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       { table: "trips", response: { data: { archived: false } } },
       // 1. Member-Lookup (Ghost, kein auth_user_id)
       { table: "trip_members", response: { data: { person_id: GHOST_ID, persons: { auth_user_id: null } } } },
-      // 2. trip_members-Felder-Update
-      { table: "trip_members", response: { error: null } },
-      // 3. persons_private: bisherige E-Mail des Ghosts
+      // 2. Slice 3: bisherige E-Mail des Ghosts, VOR dem ersten Write gelesen
       { table: "persons_private", response: { data: null } },
+      // 2b. Slice 3: andere Törns des Ghosts (keine) → keine Zuständigkeitsprüfung nötig
+      { table: "trip_members", response: { data: [] } },
+      // 2c. Slice 3: Törns, deren Inhaber der Ghost ist (keine)
+      { table: "trips", response: { data: [] } },
+      // 3. trip_members-Felder-Update
+      { table: "trip_members", response: { error: null } },
       // 4. persons_private: NEW_EMAIL gehört REAL_ID, ebenfalls Ghost
       {
         table: "persons_private",
@@ -396,6 +459,11 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       // 7b. PR4a: Ghost als Posten-Empfänger + Posten-Soll des Ghosts (beide leer).
       { table: "prepayment_items", response: { data: [] } },
       { table: "prepayment_item_obligations", response: { data: [] } },
+      // 7c. Slice 9: Trinker-Flag-Vorabprüfung (Törnstart, dann beide Personen;
+      //     maybeSingle wird beim Aufbau, .in() erst im Promise.all konsumiert).
+      //     Gleiche Flags → kein Festschreiben, keine Buchungszählung.
+      { table: "trips", response: { data: { start_date: "2026-01-01" } } },
+      { table: "persons", response: { data: [] } },
       // 8. transactions.update (paid_by) — vier Aufrufe im Merge-Helper
       { table: "transactions", response: { error: null } },
       { table: "transactions", response: { error: null } },
@@ -444,8 +512,14 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
     const supabase = makeScriptedSupabase([
       { table: "trips", response: { data: { archived: false } } },
       { table: "trip_members", response: { data: { person_id: GHOST_ID, persons: { auth_user_id: null } } } },
-      { table: "trip_members", response: { error: null } },
+      // 2. Slice 3: bisherige E-Mail des Ghosts, VOR dem ersten Write gelesen
       { table: "persons_private", response: { data: null } },
+      // 2b. Slice 3: andere Törns des Ghosts (keine) → keine Zuständigkeitsprüfung nötig
+      { table: "trip_members", response: { data: [] } },
+      // 2c. Slice 3: Törns, deren Inhaber der Ghost ist (keine)
+      { table: "trips", response: { data: [] } },
+      // 3. trip_members-Felder-Update
+      { table: "trip_members", response: { error: null } },
       {
         table: "persons_private",
         response: { data: { person_id: REAL_ID, persons: { display_name: "Real Person", auth_user_id: null } } },
@@ -456,6 +530,11 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       // 7b. PR4a: Ghost als Posten-Empfänger + Posten-Soll des Ghosts (beide leer).
       { table: "prepayment_items", response: { data: [] } },
       { table: "prepayment_item_obligations", response: { data: [] } },
+      // 7c. Slice 9: Trinker-Flag-Vorabprüfung (Törnstart, dann beide Personen;
+      //     maybeSingle wird beim Aufbau, .in() erst im Promise.all konsumiert).
+      //     Gleiche Flags → kein Festschreiben, keine Buchungszählung.
+      { table: "trips", response: { data: { start_date: "2026-01-01" } } },
+      { table: "persons", response: { data: [] } },
       // transactions.update(paid_by) — erfolgreich
       { table: "transactions", response: { error: null } },
       // transactions.update(credit_from) — schlägt fehl
@@ -470,7 +549,10 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
 
     expect(res.status).toBe("error");
     if (res.status === "error") {
-      expect(res.message).toContain("connection reset");
+      // Slice 11: kein Roh-Text der Datenbank im Rückgabewert (Schritt-Name genügt).
+      expect(res.message).toContain("Verschmelzung mittendrin fehlgeschlagen");
+      expect(res.message).not.toContain("credit_from");
+      expect(res.message).not.toContain("connection reset");
     }
   });
 });

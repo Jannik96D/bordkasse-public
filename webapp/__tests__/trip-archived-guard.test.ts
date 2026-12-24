@@ -355,7 +355,9 @@ describe("inviteMember — archivierter Törn (D3)", () => {
     const { supabase } = makeSupabase(false, {
       persons_private: { data: null },
       persons: { data: { id: PERSON_ID } },
-      trip_members: { data: { id: MEMBER_ID } },
+      // Noch KEIN Mitglied (Slice 9: eine bestehende Mitgliedschaft wird
+      // abgewiesen statt per Upsert überschrieben).
+      trip_members: {},
     });
     mockedAdminClient.mockReturnValue(supabase as never);
     const res = await inviteMember({ status: "idle" }, inviteFormData());
@@ -539,8 +541,8 @@ describe("submitSelfPayment — archivierter Törn (D3)", () => {
     fd.set("tranche_id", TRANCHE_ID);
     fd.set("amount", "10,00");
     fd.set("date", "2026-06-07");
-    fd.set("idempotency_key", "aaaaaaaa-0000-4000-8000-0000000000ff");
-  return fd;
+    fd.set("idempotency_key", "bbbbbbbb-0000-4000-8000-000000000001");
+    return fd;
   }
 
   it("lehnt die Selbstmeldung ab", async () => {
@@ -572,7 +574,7 @@ describe("confirmSelfPayment — archivierter Törn (D3)", () => {
   it("lehnt die Bestätigung ab", async () => {
     const { supabase } = makeSupabase(true, {
       transactions: {
-        data: { trip_id: TRIP_ID, tranche_id: TRANCHE_ID, credit_from: PERSON_ID, amount: 10, confirmed_at: null, deleted_at: null },
+        data: { trip_id: TRIP_ID, tranche_id: TRANCHE_ID, type: "credit", credit_from: PERSON_ID, amount: 10, confirmed_at: null, deleted_at: null },
       },
     });
     mockedAdminClient.mockReturnValue(supabase as never);
@@ -591,7 +593,7 @@ describe("rejectSelfPayment — archivierter Törn (D3)", () => {
   it("lehnt das Ablehnen ab", async () => {
     const { supabase } = makeSupabase(true, {
       transactions: {
-        data: { trip_id: TRIP_ID, tranche_id: TRANCHE_ID, credit_from: PERSON_ID, amount: 10, confirmed_at: null, deleted_at: null },
+        data: { trip_id: TRIP_ID, tranche_id: TRANCHE_ID, type: "credit", credit_from: PERSON_ID, amount: 10, confirmed_at: null, deleted_at: null },
       },
     });
     mockedAdminClient.mockReturnValue(supabase as never);

@@ -63,7 +63,7 @@ export async function getTripProgressSignals(
   const crewPrepaymentsComplete =
     poolBalances.length > 0 && poolBalances.every((b) => b.balance >= -0.005);
 
-  // Abgehakte Zahlungen sind in simplify_debts schon abgezogen (0063).
+  // Abgehakte Zahlungen sind in simplify_debts schon abgezogen (0068).
   const allDebtsSettled = simplified.length === 0;
 
   return {

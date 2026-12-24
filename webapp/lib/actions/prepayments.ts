@@ -1,9 +1,9 @@
 "use server";
 
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import { ResolvePendingIds, readResolvePendingIds, resolvePendingReports, overflowKeyFor } from "@/lib/prepayments/resolve-pending";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { requireSkipperOrAdmin, requireMember, requireSkipperAdminOrAdvancer } from "@/lib/auth/authz";
@@ -28,21 +28,17 @@ import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { calculateObligations } from "@/lib/calc/prepayment-shares";
 import type { PrepaymentMember, PrepaymentCabin } from "@/lib/calc/prepayment-shares";
 import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { withinInviteLimit } from "@/lib/auth/action-rate-limit";
 import { resolveOrigin, appOrigin } from "@/lib/auth/origin";
+import { dbErr } from "@/lib/errors";
 import { round2, daysBetween, displayNameFromEmail, formatEuro } from "@/lib/utils";
 
 const PG_UNIQUE_VIOLATION = "23505";
 
-/** Überschüsse aus der Anzahlung stehen in der Bordkasse (0063) → Abrechnung veraltet. */
+/** Überschüsse aus der Anzahlung stehen in der Bordkasse (0068) → Abrechnung veraltet. */
 async function markKittyChanged(supabase: ReturnType<typeof createAdminClient>, tripId: string) {
   const { error } = await supabase.rpc("mark_post_settlement_change", { p_trip_id: tripId });
   if (error) console.error("[bordkasse:db] mark_post_settlement_change:", error.message);
-}
-
-/** Zweiter, stabiler Schlüssel (UUID-Form) für den Überlauf-Teil einer Zahlung. */
-function derivedKey(key: string): string {
-  const h = createHash("sha256").update(`${key}:overflow`).digest("hex");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 /**
@@ -89,11 +85,6 @@ export type PrepaymentState =
   | { status: "idle" }
   | { status: "ok"; duplicate?: boolean }
   | { status: "error"; message: string; field?: string; keyUsed?: boolean };
-
-function dbErr(err: { message: string } | null, fallback: string): string {
-  if (err?.message) console.error("[bordkasse:db]", err.message);
-  return fallback;
-}
 
 // ────────────────────────────────────────────────────────────────────────
 // 1. Plan + Kojen + Soll-Verteilung speichern
@@ -367,7 +358,7 @@ export async function savePrepaymentPlan(
   }
 
   // Wer schon gezahlt hat, aber nicht (mehr) im Soll steht, braucht eine
-  // 0-€-Zeile — sonst wird der Mehrbetrag nicht verrechnet (v_surplus, 0063).
+  // 0-€-Zeile — sonst wird der Mehrbetrag nicht verrechnet (v_surplus, 0068).
   for (const id of payerIds) {
     if (!computedObligations.some((o) => o.person_id === id)) {
       computedObligations = [...computedObligations, { person_id: id, total_amount: 0, cabin_type_id: null }];
@@ -610,6 +601,8 @@ export async function recordPayment(
     return { status: "error", message: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
   }
   const { trip_id, tranche_id, person_id, amount, date, note, overflow_tranche_id, idempotency_key } = parsed.data;
+  const resolveIds = ResolvePendingIds.safeParse(readResolvePendingIds(formData));
+  if (!resolveIds.success) return { status: "error", message: "Ungültige Auswahl." };
 
   // Vorstrecker darf auch Zahlungen ankreuzen — er ist Empfänger,
   // weiß also wer ihm Geld überwiesen hat.
@@ -667,12 +660,19 @@ export async function recordPayment(
 
   // Zweiter Versuch nach abgerissener Antwort: VOR der Berechnung prüfen,
   // sonst zählte die schon gebuchte Zahlung beim Offen-Betrag mit.
-  const overflowKey = derivedKey(idempotency_key);
-  const earlier = await findEarlierSubmit(supabase, trip_id, [idempotency_key, overflowKey], {
-    creditFrom: person_id,
-    amount,
-  });
-  if (earlier) return earlier;
+  const overflowKey = idempotency_key ? overflowKeyFor(idempotency_key) : undefined;
+  const submitKeys = [idempotency_key, overflowKey].filter((k): k is string => Boolean(k));
+  const earlier = submitKeys.length
+    ? await findEarlierSubmit(supabase, trip_id, submitKeys, { creditFrom: person_id, amount })
+    : null;
+  if (earlier) {
+    if (earlier.status !== "ok") return earlier;
+    // Zahlung steht schon; nur das (evtl. gescheiterte) Erledigen der Meldung nachholen.
+    const retry = await resolveShownPendingPlan(supabase, trip_id, person_id, resolveIds.data, person.id);
+    revalidatePath(`/trips/${trip_id}/balance`);
+    revalidatePath(`/trips/${trip_id}/transactions`);
+    return retry.status === "error" ? retry : earlier;
+  }
 
   // Bereits gezahlt — NUR bestätigte Zahlungen zählen (Fund C, Sanierungsplan
   // PR 9b); eine unbestätigte Selbstmeldung ist noch nicht „bezahlt".
@@ -741,7 +741,7 @@ export async function recordPayment(
   if (insertError) {
     // Paralleler Versuch mit demselben Schlüssel war schneller.
     if (insertError.code === PG_UNIQUE_VIOLATION) {
-      const raced = await findEarlierSubmit(supabase, trip_id, [idempotency_key, overflowKey], {
+      const raced = await findEarlierSubmit(supabase, trip_id, submitKeys, {
         creditFrom: person_id,
         amount,
       });
@@ -760,6 +760,18 @@ export async function recordPayment(
     actor_person_id: person.id,
     payload: { kind: "prepayment", tranche_id, person_id, amount, overflow_tranche_id, note },
   });
+
+  // Offene Selbstmeldung(en), die der Dialog angezeigt hat, durch diese
+  // Erfassung erledigen — sonst bucht ein späteres „Bestätigen" im Banner
+  // dasselbe Geld ein zweites Mal (Bugfix Doppelzahlung). Läuft NACH dem
+  // Insert: scheitert es, ist die Zahlung gebucht, und ein erneutes Speichern
+  // mit demselben idempotency_key bucht nichts doppelt (Retry-Zweig oben),
+  // holt aber das Erledigen nach.
+  const resolved = await resolveShownPendingPlan(supabase, trip_id, person_id, resolveIds.data, person.id);
+  if (resolved.status === "error") {
+    revalidatePath(`/trips/${trip_id}/prepayments`);
+    return resolved;
+  }
 
   // Info-Mails (Crewperson + Vorstrecker, falls Actor ≠ beide). Selbst-
   // verrechnung des Vorstreckers (person_id == advancerId == actorPersonId)
@@ -794,6 +806,35 @@ export async function recordPayment(
   revalidatePath(`/trips/${trip_id}/prepayments`);
   revalidatePath(`/trips/${trip_id}/balance`);
   revalidatePath(`/trips/${trip_id}/transactions`);
+  return { status: "ok" };
+}
+
+/** Erledigt die im Erfassen-Dialog angezeigten Selbstmeldungen (beliebige Rate des Plans). */
+async function resolveShownPendingPlan(
+  supabase: ReturnType<typeof createAdminClient>,
+  tripId: string,
+  personId: string,
+  ids: string[],
+  actorId: string,
+): Promise<PrepaymentState> {
+  const res = await resolvePendingReports(supabase, { tripId, personId, pool: { plan: true }, ids });
+  if (res.error) {
+    console.error("[bordkasse:db] resolve pending:", res.error);
+    return {
+      status: "error",
+      message: "Zahlung erfasst, aber die gemeldete Zahlung ist noch offen. Bitte erneut speichern oder die Meldung ablehnen.",
+    };
+  }
+  for (const id of res.resolved) {
+    await logAudit(supabase, {
+      table_name: "transactions",
+      operation: "DELETE",
+      record_id: id,
+      trip_id: tripId,
+      actor_person_id: actorId,
+      payload: { kind: "self-payment-resolved-by-record", person_id: personId },
+    });
+  }
   return { status: "ok" };
 }
 
@@ -1722,7 +1763,9 @@ export async function replaceMember(
       .select("auth_user_id")
       .eq("id", newPersonId)
       .maybeSingle();
-    if (!newPersonRow?.auth_user_id) {
+    // Slice 10: gleiches Einladungs-Limit wie inviteMember (30/h je Akteur+Törn);
+    // bei Überschreitung bleibt die Person angelegt, nur der Link geht nicht raus.
+    if (!newPersonRow?.auth_user_id && (await withinInviteLimit(person.id, trip_id))) {
       try {
         const hdrs = await headers();
         const origin = resolveOrigin(hdrs.get("origin"));
@@ -1785,6 +1828,7 @@ export async function sendPrepaymentReminder(
   const result = await sendPrepaymentReminderMail({
     tripId: parsed.data.trip_id,
     personId: parsed.data.person_id,
+    actorPersonId: auth.personId,
   });
   if (!result.ok) return { status: "error", message: result.message };
 
@@ -1943,11 +1987,13 @@ export async function confirmSelfPayment(
   const supabase = createAdminClient();
   const { data: tx } = await supabase
     .from("transactions")
-    .select("trip_id, tranche_id, credit_from, amount, confirmed_at, deleted_at")
+    .select("trip_id, tranche_id, type, credit_from, amount, confirmed_at, deleted_at")
     .eq("id", parsed.data.transaction_id)
     .maybeSingle();
   if (!tx || tx.deleted_at) return { status: "error", message: "Buchung nicht gefunden." };
-  if (!tx.tranche_id) return { status: "error", message: "Keine Anzahlungsbuchung." };
+  // Slice 7: nur echte Tranchen-Selbstmeldungen (Gutschrift + Tranche) —
+  // Posten-Meldungen (tranche_id NULL) gehören den Posten-Actions.
+  if (!tx.tranche_id || tx.type !== "credit") return { status: "error", message: "Buchung nicht gefunden." };
   if (tx.confirmed_at) return { status: "error", message: "Schon bestätigt." };
 
   // Vorstrecker darf bestätigen — er sieht den Geldeingang auf seinem Konto.
@@ -2019,10 +2065,14 @@ export async function rejectSelfPayment(
   const supabase = createAdminClient();
   const { data: tx } = await supabase
     .from("transactions")
-    .select("trip_id, tranche_id, credit_from, amount, deleted_at, confirmed_at")
+    .select("trip_id, tranche_id, type, credit_from, amount, deleted_at, confirmed_at")
     .eq("id", parsed.data.transaction_id)
     .maybeSingle();
   if (!tx || tx.deleted_at) return { status: "error", message: "Buchung nicht gefunden." };
+  // Slice 7: ohne diese Prüfung konnte ein Vorstrecker (ohne Skipper-Rolle)
+  // offene Posten-Selbstmeldungen oder beliebige unbestätigte Buchungen
+  // ablehnen. Einheitliche Meldung, kein Leck.
+  if (!tx.tranche_id || tx.type !== "credit") return { status: "error", message: "Buchung nicht gefunden." };
   if (tx.confirmed_at) return { status: "error", message: "Schon bestätigt, kann nicht mehr abgelehnt werden." };
 
   // Vorstrecker darf ablehnen — er sieht das Geld NICHT auf seinem Konto.
@@ -2081,6 +2131,88 @@ export async function rejectSelfPayment(
   );
 
   revalidatePath(`/trips/${tx.trip_id}/prepayments`);
+  return { status: "ok" };
+}
+
+/**
+ * Erfasste Einzahlung wieder entfernen — direkt auf der Anzahlungs-Seite
+ * (Bugfix: eine versehentliche Doppel-/Überzahlung ließ sich dort nicht
+ * zurücknehmen, nur über die Buchungsliste, die die vorstreckende Person ohne
+ * Skipper-Rolle gar nicht löschen darf). Gleiche Rolle wie `recordPayment`:
+ * wer eine Einzahlung erfassen darf, darf sie auch zurücknehmen.
+ *
+ * Nur bestätigte, tranche-getaggte Gutschriften. Offene Selbstmeldungen laufen
+ * über „Ablehnen" (mit Mail an die Person), Charter-Überweisungen an den
+ * Anbieter (Ausgaben) über die Buchungsliste. Soft-Delete wie überall.
+ */
+export async function deletePrepaymentPayment(
+  _prev: PrepaymentState,
+  formData: FormData,
+): Promise<PrepaymentState> {
+  const person = await getCurrentPerson();
+  if (!person) return { status: "error", message: "Nicht angemeldet." };
+
+  const parsed = z
+    .object({ trip_id: z.string().uuid(), transaction_id: z.string().uuid() })
+    .safeParse({ trip_id: formData.get("trip_id"), transaction_id: formData.get("transaction_id") });
+  if (!parsed.success) return { status: "error", message: "Ungültige Buchungs-ID." };
+  const { trip_id, transaction_id } = parsed.data;
+
+  const auth = await requireSkipperAdminOrAdvancer(trip_id);
+  if (!auth.ok) return { status: "error", message: auth.message };
+
+  const supabase = createAdminClient();
+  const archivedCheck = await assertTripNotArchived(supabase, trip_id);
+  if (!archivedCheck.ok) return { status: "error", message: archivedCheck.message };
+
+  const { data: tx, error: readErr } = await supabase
+    .from("transactions")
+    .select("trip_id, type, tranche_id, credit_from, amount, confirmed_at, deleted_at")
+    .eq("id", transaction_id)
+    .eq("trip_id", trip_id) // IDOR: Rolle gilt nur für diesen Törn
+    .maybeSingle();
+  if (readErr) return { status: "error", message: dbErr(readErr, "Einzahlung konnte nicht geladen werden.") };
+  if (!tx || tx.deleted_at || tx.type !== "credit" || !tx.tranche_id || !tx.confirmed_at) {
+    return { status: "error", message: "Einzahlung nicht gefunden." };
+  }
+
+  const { data: gone, error } = await supabase
+    .from("transactions")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("id", transaction_id)
+    .eq("trip_id", trip_id)
+    .is("deleted_at", null)
+    .select("id");
+  if (error) return { status: "error", message: dbErr(error, "Entfernen fehlgeschlagen.") };
+  if (!gone || gone.length === 0) return { status: "error", message: "Einzahlung wurde schon entfernt." };
+
+  await logAudit(supabase, {
+    table_name: "transactions",
+    operation: "DELETE",
+    record_id: transaction_id,
+    trip_id,
+    actor_person_id: auth.personId,
+    payload: { kind: "prepayment-payment-removed", tranche_id: tx.tranche_id, person_id: tx.credit_from, amount: Number(tx.amount) },
+  });
+
+  // Anteil ist wieder offen → Dedup-Log räumen, damit der Cron erneut erinnern kann.
+  if (tx.credit_from) {
+    const { error: logErr } = await supabase
+      .from("prepayment_reminder_log")
+      .delete()
+      .eq("tranche_id", tx.tranche_id)
+      .eq("person_id", tx.credit_from)
+      .eq("reminder_type", "crew_3d");
+    if (logErr) console.error("[bordkasse:db] reminder_log cleanup:", logErr.message);
+  }
+
+  // Gesamtbilanz ändert sich → nach verschickter Abrechnung Update-Banner zeigen.
+  const { error: markErr } = await supabase.rpc("mark_post_settlement_change", { p_trip_id: trip_id });
+  if (markErr) console.error("[bordkasse:db] mark_post_settlement_change:", markErr.message);
+
+  revalidatePath(`/trips/${trip_id}/prepayments`);
+  revalidatePath(`/trips/${trip_id}/balance`);
+  revalidatePath(`/trips/${trip_id}/transactions`);
   return { status: "ok" };
 }
 
@@ -2168,6 +2300,8 @@ async function sendPrepaymentNoticeMails(
     "@/lib/email/prepayment-notice-template"
   );
   const { sendMail } = await import("@/lib/email/send");
+  const { resolveReplyTo } = await import("@/lib/email/reply-to");
+  const replyTo = await resolveReplyTo(supabase, args.tripId, args.actorPersonId);
 
   for (const personId of recipientIds) {
     const email = emailById.get(personId);
@@ -2193,6 +2327,7 @@ async function sendPrepaymentNoticeMails(
       subject: mail.subject,
       html: mail.html,
       text: mail.text,
+      replyTo,
     });
     if (!res.ok) {
       console.error("[bordkasse:notice-mail] failed", {

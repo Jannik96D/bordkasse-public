@@ -34,6 +34,12 @@ export interface RateRow extends RateInput {
   open: number;
   status: ItemCellStatus;
   actionable: boolean;
+  /**
+   * Nichts mehr offen, aber schon etwas bezahlt (bezahlt/überzahlt): der Dialog
+   * lässt sich trotzdem öffnen, um Einzahlungen anzusehen und eine
+   * versehentliche Überzahlung zu entfernen (Bugfix Doppelzahlung).
+   */
+  reviewable: boolean;
 }
 
 export interface PersonRow {
@@ -49,6 +55,8 @@ export interface PersonRow {
   status: ItemCellStatus;
   overdue: boolean;
   actionable: boolean;
+  /** Keine erfassbare Rate, aber mindestens eine mit Einzahlungen (siehe RateRow.reviewable). */
+  reviewable: boolean;
   rates: RateRow[];
 }
 
@@ -61,12 +69,14 @@ export function buildRateRow(r: RateInput, allowWhilePending: boolean): RateRow 
   const open = round2(Math.max(0, r.soll - r.paid));
   const own = r.ownPending ?? r.pending;
   const unreported = open - r.pending;
+  const actionable = open > EPS && (allowWhilePending || (own <= EPS && unreported > EPS));
   return {
     ...r,
     open,
     // Eine nur anteilig angerechnete fremde Meldung macht die Rate nicht „gemeldet".
     status: itemCellStatus(r.soll, r.paid, own > EPS || unreported <= EPS ? r.pending : 0),
-    actionable: open > EPS && (allowWhilePending || (own <= EPS && unreported > EPS)),
+    actionable,
+    reviewable: !actionable && r.paid > EPS,
   };
 }
 
@@ -98,6 +108,7 @@ export function buildPersonRow(args: {
     status,
     overdue: rates.some((r) => r.overdue && r.open > EPS),
     actionable: rates.some((r) => r.actionable),
+    reviewable: !rates.some((r) => r.actionable) && rates.some((r) => r.reviewable),
     rates,
   };
 }

@@ -79,11 +79,14 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
     let action: Action = "select";
     let payload: unknown = null;
     let wantsRows = false;
+    let orderBy: { col: string; ascending: boolean } | null = null;
+    let limitN: number | null = null;
     let count: string | undefined;
     let head = false;
     const preds: Array<(r: Row) => boolean> = [];
     const filterDesc: string[] = [];
     let upsertConflict: string[] | null = null;
+    let upsertIgnore = false;
 
     const b: Record<string, unknown> = {};
     const add = (desc: string, p: (r: Row) => boolean) => {
@@ -103,8 +106,9 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
       payload = p;
       return b;
     };
-    b.upsert = (p: unknown, opts?: { onConflict?: string }) => {
+    b.upsert = (p: unknown, opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
       action = "upsert";
+      upsertIgnore = !!opts?.ignoreDuplicates;
       payload = p;
       upsertConflict = opts?.onConflict ? opts.onConflict.split(",") : ["id"];
       return b;
@@ -120,9 +124,21 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
     };
     b.eq = (col: string, val: unknown) => add(`${col}=${String(val)}`, (r) => resolveCol(r, col) === val);
     b.neq = (col: string, val: unknown) => add(`${col}!=${String(val)}`, (r) => resolveCol(r, col) !== val);
-    b.gt = (col: string, val: number) => add(`${col}>${val}`, (r) => Number(resolveCol(r, col)) > val);
+    // Zahlen numerisch, sonst (ISO-Zeitstempel) als String — NULL ist nie größer.
+    b.gt = (col: string, val: number | string) =>
+      add(`${col}>${val}`, (r) => {
+        const v = resolveCol(r, col);
+        if (typeof val === "number") return Number(v) > val;
+        return v !== null && v !== undefined && String(v) > val;
+      });
     b.gte = (col: string, val: unknown) => add(`${col}>=${String(val)}`, (r) => String(resolveCol(r, col)) >= String(val));
     b.lte = (col: string, val: unknown) => add(`${col}<=${String(val)}`, (r) => String(resolveCol(r, col)) <= String(val));
+    // NULL ist wie in SQL nie kleiner (sonst verglich "null" als String).
+    b.lt = (col: string, val: unknown) =>
+      add(`${col}<${String(val)}`, (r) => {
+        const v = resolveCol(r, col);
+        return v !== null && v !== undefined && String(v) < String(val);
+      });
     b.is = (col: string, val: unknown) =>
       add(`${col} is ${String(val)}`, (r) => {
         const v = resolveCol(r, col);
@@ -146,8 +162,15 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
       });
       return add(`or(${expr})`, (r) => conds.some((c) => String(resolveCol(r, c.col)) === c.val));
     };
-    b.order = () => b;
-    b.limit = () => b;
+    // Sortierung/Limit wie PostgREST (nur bei SELECT mit Limit ausgewertet).
+    b.order = (col: string, opts?: { ascending?: boolean }) => {
+      orderBy = { col, ascending: opts?.ascending ?? true };
+      return b;
+    };
+    b.limit = (n: number) => {
+      limitN = n;
+      return b;
+    };
 
     const matches = (r: Row) => preds.every((p) => p(r));
 
@@ -158,7 +181,18 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
       if (injected) return { data: null, error: injected };
 
       if (action === "select") {
-        const rows = t(table).filter(matches).map((r) => ({ ...r }));
+        let rows = t(table).filter(matches).map((r) => ({ ...r }));
+        // Sortiert wird nur zusammen mit `.limit()` (Top-N-Abfragen); ohne
+        // Limit bleibt die Einfüge-Reihenfolge, auf die ältere Tests bauen.
+        if (orderBy && limitN !== null) {
+          const { col, ascending } = orderBy;
+          rows.sort((a, z) => {
+            const x = String(resolveCol(a, col));
+            const y = String(resolveCol(z, col));
+            return (x < y ? -1 : x > y ? 1 : 0) * (ascending ? 1 : -1);
+          });
+        }
+        if (limitN !== null) rows = rows.slice(0, limitN);
         if (count) return { data: head ? null : rows, error: null, count: rows.length };
         return { data: rows, error: null };
       }
@@ -187,14 +221,25 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
       }
       if (action === "upsert") {
         const list = (Array.isArray(payload) ? payload : [payload]) as Row[];
+        // `ignoreDuplicates` = ON CONFLICT DO NOTHING: bestehende Zeilen bleiben
+        // unverändert und kommen NICHT im RETURNING zurück.
+        const returned: Row[] = [];
         for (const raw of list) {
           const key = (r: Row) => upsertConflict!.map((k) => String(r[k])).join("|");
           const idx = t(table).findIndex((r) => key(r) === key(raw));
-          if (idx >= 0) t(table)[idx] = { ...t(table)[idx], ...raw };
-          else t(table).push({ ...raw });
+          if (idx >= 0) {
+            if (!upsertIgnore) {
+              t(table)[idx] = { ...t(table)[idx], ...raw };
+              returned.push(t(table)[idx]);
+            }
+          } else {
+            const row = { ...raw };
+            t(table).push(row);
+            returned.push(row);
+          }
         }
         writes.push({ table, action, payload, filters: [] });
-        return { data: wantsRows ? list : null, error: null };
+        return { data: wantsRows ? returned.map((r) => ({ ...r })) : null, error: null };
       }
       if (action === "update") {
         const hit = t(table).filter(matches);

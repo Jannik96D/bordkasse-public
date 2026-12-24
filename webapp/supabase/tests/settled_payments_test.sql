@@ -1,4 +1,4 @@
--- 0063: abgehakte Zahlungen zählen als echte Zahlung.
+-- 0068: abgehakte Zahlungen zählen als echte Zahlung.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SELECT plan(23);

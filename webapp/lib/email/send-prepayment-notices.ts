@@ -19,6 +19,8 @@ import { netRates } from "@/lib/prepayments/net-rates";
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { sendMails, type MailMessage } from "@/lib/email/send";
+import { dbErr } from "@/lib/errors";
+import { resolveReplyTo } from "@/lib/email/reply-to";
 import { sendPushToPersons } from "@/lib/notify/web-push";
 import {
   itemAnnouncedPush,
@@ -84,7 +86,7 @@ async function loadTrip(
   tripId: string,
 ): Promise<{ ok: true; name: string; tripType: TripType; skipperId: string | null } | { ok: false; message: string }> {
   const { data, error } = await supabase.from("trips").select("name, trip_type, skipper_id").eq("id", tripId).maybeSingle();
-  if (error) return { ok: false, message: error.message };
+  if (error) return { ok: false, message: dbErr(error, "Törn konnte nicht geladen werden.") };
   if (!data) return { ok: false, message: "trip not found" };
   return {
     ok: true,
@@ -105,8 +107,8 @@ async function loadPeople(
       ? supabase.from("persons_private").select("person_id, email").in("person_id", emailIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
-  if (pRes.error) return { ok: false, message: pRes.error.message };
-  if (eRes.error) return { ok: false, message: eRes.error.message };
+  if (pRes.error) return { ok: false, message: dbErr(pRes.error, "Personen konnten nicht geladen werden.") };
+  if (eRes.error) return { ok: false, message: dbErr(eRes.error, "Personen konnten nicht geladen werden.") };
   const name = new Map<string, string>();
   for (const p of (pRes.data ?? []) as { id: string; display_name: string }[]) name.set(p.id, p.display_name);
   const email = new Map<string, string>();
@@ -121,16 +123,25 @@ interface Outgoing {
 }
 
 /** Mails gebündelt verschicken, danach Pushes; wirft nie. */
-async function deliver(supabase: AdminClient, email: Map<string, string>, out: Outgoing[], kind: string): Promise<NoticeResult> {
+async function deliver(
+  supabase: AdminClient,
+  email: Map<string, string>,
+  out: Outgoing[],
+  kind: string,
+  /** Für den Reply-To: Törn + auslösende Person (null = Automatik). */
+  reply: { tripId: string; actorId: string | null },
+): Promise<NoticeResult> {
   const result: NoticeResult = { ...EMPTY };
   try {
     const withMail = out.filter((o) => email.has(o.personId));
     result.skipped = out.length - withMail.length;
+    const replyTo = withMail.length > 0 ? await resolveReplyTo(supabase, reply.tripId, reply.actorId) : undefined;
     const messages: MailMessage[] = withMail.map((o) => ({
       to: email.get(o.personId)!,
       subject: o.mail.subject,
       html: o.mail.html,
       text: o.mail.text,
+      replyTo,
     }));
     const sent = await sendMails(messages, NOTICE_MAIL_TIMEOUTS);
     for (const r of sent) {
@@ -178,7 +189,7 @@ async function loadItemContext(
       .maybeSingle(),
   ]);
   if (!trip.ok) return trip;
-  if (itemRes.error) return { ok: false, message: itemRes.error.message };
+  if (itemRes.error) return { ok: false, message: dbErr(itemRes.error, "Weitere Zahlung konnte nicht geladen werden.") };
   if (!itemRes.data) return { ok: false, message: "item not found" };
   const it = itemRes.data;
   let categoryName: string | null = null;
@@ -272,7 +283,7 @@ export async function sendItemPendingNotice(
         } else console.error(LOG, "Skipper (Fallback):", sk.message);
       }
     }
-    return deliver(supabase, people.email, out, "item-pending");
+    return deliver(supabase, people.email, out, "item-pending", { tripId: args.tripId, actorId: args.actorId });
   } catch (err) {
     console.error(LOG, "item-pending:", err instanceof Error ? err.message : String(err));
     return { ...EMPTY, error: "Benachrichtigung fehlgeschlagen." };
@@ -324,7 +335,7 @@ export async function sendItemPaymentNotices(
         tripId: args.tripId,
       }),
     }));
-    return deliver(supabase, people.email, out, args.kind);
+    return deliver(supabase, people.email, out, args.kind, { tripId: args.tripId, actorId: args.actorId });
   } catch (err) {
     console.error(LOG, args.kind, err instanceof Error ? err.message : String(err));
     return { ...EMPTY, error: "Benachrichtigung fehlgeschlagen." };
@@ -461,7 +472,7 @@ export async function sendItemAnnouncement(
       });
     }
 
-    const result = await deliver(supabase, people.email, out, args.isUpdate ? "item-update" : "item-created");
+    const result = await deliver(supabase, people.email, out, args.isUpdate ? "item-update" : "item-created", { tripId: args.tripId, actorId: args.actorId });
     if (result.sent > 0) {
       const { error } = await supabase
         .from("prepayment_items")
@@ -687,7 +698,7 @@ export async function sendPlanAnnouncement(
       });
     }
 
-    const result = await deliver(supabase, people.email, out, args.isUpdate ? "plan-update" : "plan-created");
+    const result = await deliver(supabase, people.email, out, args.isUpdate ? "plan-update" : "plan-created", { tripId: args.tripId, actorId: args.actorId });
     if (result.sent > 0) {
       const { error } = await supabase
         .from("prepayment_plan")

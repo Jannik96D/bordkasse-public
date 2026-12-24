@@ -40,3 +40,28 @@ describe("savePrepaymentPlan: Wechsel der vorstreckenden Person", () => {
     expect(f.tables.prepayment_plan[0].advancer_person_id).toBeNull();
   });
 });
+
+describe("savePrepaymentPlan: individuell pflegt in_prepayment", () => {
+  it("wer ein Soll hat, ist dabei, auch wenn früher abgewählt", async () => {
+    vi.mocked(getCurrentPerson).mockResolvedValue({ id: OLD } as never);
+    vi.mocked(requireSkipperOrAdmin).mockResolvedValue({ ok: true, personId: OLD } as never);
+    const f = createFakeSupabase({
+      trips: [{ id: T, archived: false, skipper_id: OLD, start_date: "2027-05-01", end_date: "2027-05-10" }],
+      trip_members: [OLD, NEW].map((p) => ({ trip_id: T, person_id: p, on_board_from: null, on_board_to: null, in_prepayment: p === OLD })),
+      prepayment_plan: [],
+      prepayment_obligations: [],
+      cabin_types: [],
+      transactions: [],
+      v_prepayment_payments: [],
+    });
+    vi.mocked(createAdminClient).mockReturnValue(f.client as never);
+    const fd = new FormData();
+    fd.set("payload", JSON.stringify({
+      trip_id: T, split_method: "individuell", total_amount: 300, advancer_person_id: OLD,
+      obligations: [{ person_id: NEW, total_amount: 300 }],
+    }));
+    await savePrepaymentPlan({ status: "idle" }, fd);
+    const flag = (p: string) => f.tables.trip_members.find((m) => m.person_id === p)!.in_prepayment;
+    expect([flag(OLD), flag(NEW)]).toEqual([false, true]);
+  });
+});

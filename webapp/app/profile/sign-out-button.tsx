@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "./actions";
 import { cleanupOnLogout } from "@/lib/offline/logout-cleanup";
+import { forgetLastPerson } from "@/lib/offline/person-switch";
 import { count as outboxCount } from "@/lib/offline/outbox";
 
 /**
@@ -14,7 +15,7 @@ import { count as outboxCount } from "@/lib/offline/outbox";
  * geleert; steht dort noch etwas, bleibt es unangetastet und der Nutzer
  * bekommt nach dem Abmelden einen Hinweis statt eines stillen Datenverlusts.
  */
-export function SignOutButton() {
+export function SignOutButton({ className }: { className?: string } = {}) {
   const [pending, setPending] = useState(false);
   const router = useRouter();
 
@@ -28,6 +29,7 @@ export function SignOutButton() {
       // auch keinen falschen anzeigen; einfach ohne Hinweis fortfahren.
     }
     await cleanupOnLogout();
+    forgetLastPerson();
     await signOut();
     router.push(hasPendingOutbox ? "/login?toast=logout-pending-outbox" : "/login");
   };
@@ -37,7 +39,7 @@ export function SignOutButton() {
       type="button"
       onClick={handleSignOut}
       disabled={pending}
-      className="text-sm font-medium text-ink-soft hover:text-danger disabled:opacity-50"
+      className={className ?? "text-sm font-medium text-ink-soft hover:text-danger disabled:opacity-50"}
     >
       {pending ? "Abmelden …" : "Abmelden"}
     </button>

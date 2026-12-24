@@ -14,10 +14,13 @@ import {
 import {
   trancheBelongsToTrip,
   personsBelongToTrip,
+  categoryBelongsToTrip,
   CROSS_TRIP_PERSON_MSG,
+  CATEGORY_TRIP_MSG,
 } from "@/lib/auth/cross-trip";
 import { assertTripNotArchived } from "@/lib/auth/trip-state";
 import { logAudit } from "@/lib/db/audit";
+import { markBalancesMayHaveChanged } from "@/lib/db/settlement-marker";
 import { tripVocab } from "@/lib/trip-vocab";
 import { round2 } from "@/lib/utils";
 import { resolveExpenseCurrency, resolveCreditCurrency } from "@/lib/rates/resolve";
@@ -217,21 +220,10 @@ function dbErrorMessage(error: { message: string } | null, fallback: string): st
   return fallback;
 }
 
-/**
- * Setzt `trips.changes_pending_since` auf NOW, falls die Abrechnung schon
- * verschickt wurde und noch kein offener Änderungs-Hinweis vorliegt. So
- * sieht der Skipper auf der Trip-Übersicht den "Bilanz hat sich geändert"-
- * Banner und kann eine Update-Mail nachschieben.
- *
- * Fire-and-forget: Fehler werden geloggt aber bremsen die Haupt-Action nicht.
- */
-async function markPostSettlementChange(
-  supabase: ReturnType<typeof createAdminClient>,
-  tripId: string,
-): Promise<void> {
-  const { error } = await supabase.rpc("mark_post_settlement_change", { p_trip_id: tripId });
-  if (error) console.error("[bordkasse:settlement-resend]", error.message);
-}
+// Setzt `trips.changes_pending_since` nach der Abrechnung („Bilanz hat sich
+// geändert"-Banner). Geteilter Helfer seit Slice 9, siehe
+// lib/db/settlement-marker.ts — Fehler werden geloggt, bremsen die Action nicht.
+const markPostSettlementChange = markBalancesMayHaveChanged;
 
 /**
  * Hat sich an einer Buchung etwas geändert, das die **Bilanz** beeinflusst?
@@ -513,6 +505,10 @@ export async function createExpense(_prev: TxState, formData: FormData): Promise
     ))
   ) {
     return { status: "error", message: CROSS_TRIP_PERSON_MSG };
+  }
+
+  if (!(await categoryBelongsToTrip(supabase, txData.category_id, txData.trip_id))) {
+    return { status: "error", message: CATEGORY_TRIP_MSG };
   }
 
   const { data: tx, error } = await supabase
@@ -822,6 +818,10 @@ export async function updateExpense(_prev: TxState, formData: FormData): Promise
     ))
   ) {
     return { status: "error", message: CROSS_TRIP_PERSON_MSG };
+  }
+
+  if (!(await categoryBelongsToTrip(supabase, txData.category_id, txData.trip_id))) {
+    return { status: "error", message: CATEGORY_TRIP_MSG };
   }
 
   // Bilanz-Diff VOR dem Update (für den Posten-Schutz unten und den
@@ -1413,6 +1413,10 @@ export async function replayPendingTransaction(
       ))
     ) {
       return { ok: false, message: CROSS_TRIP_PERSON_MSG };
+    }
+
+    if (!(await categoryBelongsToTrip(supabase, txData.category_id, txData.trip_id))) {
+      return { ok: false, message: CATEGORY_TRIP_MSG };
     }
 
     const { data: tx, error } = await supabase

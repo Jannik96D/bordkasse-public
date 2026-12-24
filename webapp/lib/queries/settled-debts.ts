@@ -9,7 +9,7 @@ export interface SettledPayment {
 
 /**
  * Abgehakte Zahlungen eines Törns. Sie zählen in Bilanz und Schuldenplan als
- * echte Zahlung (Migration 0063) — `simplify_debts` liefert nur noch den Rest.
+ * echte Zahlung (Migration 0068) — `simplify_debts` liefert nur noch den Rest.
  */
 export async function getSettledPayments(tripId: string): Promise<SettledPayment[]> {
   const supabase = await readClient();

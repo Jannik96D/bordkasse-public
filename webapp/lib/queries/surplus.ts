@@ -8,7 +8,7 @@ export interface Surplus {
   item_id: string | null;
 }
 
-/** Mehrbeträge, die in die Bordkasse übernommen werden (View `v_surplus`, 0063). */
+/** Mehrbeträge, die in die Bordkasse übernommen werden (View `v_surplus`, 0068). */
 export async function getSurpluses(tripId: string): Promise<Surplus[]> {
   const supabase = await readClient();
   const { data, error } = await supabase

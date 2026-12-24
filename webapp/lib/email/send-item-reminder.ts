@@ -13,10 +13,12 @@
 
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { sendMail } from "@/lib/email/send";
+import { dbErr } from "@/lib/errors";
 import { renderItemCrewReminderMail, renderItemPayeeReminderMail } from "@/lib/email/item-reminder-template";
 import { formatDeDate, toCrewDueDate } from "@/lib/prepayments/dates";
 import type { ItemReminderJob } from "@/lib/prepayments/item-reminders";
 import { appOrigin } from "@/lib/auth/origin";
+import { resolveReplyTo } from "@/lib/email/reply-to";
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
 
@@ -37,6 +39,8 @@ export interface ItemReminderContext {
   item: { label: string; categoryName: string | null; dueDate: string; payeePersonId: string };
   /** Heute (ISO) — für den Clamp von toCrewDueDate, überschreibbar für Tests. */
   todayIso: string;
+  /** Auslösende Person (manuelle Erinnerung); Cron: keine → Antworten an den Original-Skipper. */
+  actorPersonId?: string | null;
 }
 
 export async function sendItemReminderMail(
@@ -53,8 +57,8 @@ export async function sendItemReminderMail(
   ]);
   // Ein Lesefehler ist kein „hat keine E-Mail" — als echter Fehler melden,
   // sonst sähe ein DB-Aussetzer im Cron wie eine harmlose Auslassung aus.
-  if (personsRes.error) return { ok: false, message: personsRes.error.message, reason: "send_failed" };
-  if (privRes.error) return { ok: false, message: privRes.error.message, reason: "send_failed" };
+  if (personsRes.error) return { ok: false, message: dbErr(personsRes.error, "Empfängerdaten konnten nicht geladen werden."), reason: "send_failed" };
+  if (privRes.error) return { ok: false, message: dbErr(privRes.error, "Empfängerdaten konnten nicht geladen werden."), reason: "send_failed" };
 
   const nameById = new Map((personsRes.data ?? []).map((p) => [p.id as string, p.display_name as string]));
   const recipientName = nameById.get(job.personId);
@@ -97,7 +101,8 @@ export async function sendItemReminderMail(
         appUrl,
       });
 
-  const result = await sendMail({ to: email, subject: mail.subject, html: mail.html, text: mail.text }, ITEM_MAIL_TIMEOUTS);
+  const replyTo = await resolveReplyTo(supabase, job.tripId, ctx.actorPersonId);
+  const result = await sendMail({ to: email, subject: mail.subject, html: mail.html, text: mail.text, replyTo }, ITEM_MAIL_TIMEOUTS);
   if (!result.ok) {
     return { ok: false, message: result.error, reason: "send_failed", code: result.code, responseCode: result.responseCode };
   }

@@ -1,5 +1,5 @@
 /**
- * 0063 — ein Häkchen ist eine echte Zahlung: gebucht wird nur über
+ * 0068 — ein Häkchen ist eine echte Zahlung: gebucht wird nur über
  * `settle_debt`, aufgehoben nur über die ID der Zahlung.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -47,7 +47,7 @@ describe("Häkchen setzen", () => {
     const f = fake();
     f.onRpc("settle_debt", () => ({ data: [{ id: PAY, amount: 50 }] }));
     expect((await toggleDebtSettled({ ...base, settled: true })).ok).toBe(true);
-    expect(f.rpcCalls).toEqual([
+    expect(f.rpcCalls.filter((c) => c.name !== "bump_login_rate_limit")).toEqual([
       { name: "settle_debt", args: { p_trip_id: TRIP, p_from: BEN, p_to: ANNA, p_amount: 50, p_by: BEN } },
     ]);
   });

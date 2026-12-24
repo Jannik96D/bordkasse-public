@@ -470,11 +470,14 @@ Nicht abhaken, ohne es wirklich ausprobiert zu haben:
 - [ ] **Neu-Einladung** (eigener Testfall, nicht dasselbe wie oben!): eine
       Adresse als Crew einladen, die noch **keinen** Auth-User hat. Die Mail
       muss gebrandet sein **und** der Link in den eingeloggten Zustand
-      führen. Dieser Pfad läuft über `GOTRUE_MAILER_AUTOCONFIRM`; steht das
-      falsch, verschickt GoTrue statt des Magic-Links eine englische
-      Signup-Bestätigung mit einer URL, die die App nicht verarbeitet — und
-      zwar **nur** für Neu-Einladungen, während bestehende Crew nichts
-      merkt. Ohne diesen Test fällt es erst beim nächsten Törn auf.
+      führen. Seit der Sicherheitsrunde 2026-11 (Slice 1) legt die App das
+      Konto vorher selbst bestätigt an (`lib/auth/ensure-auth-user.ts`) und
+      verschickt den Link mit `shouldCreateUser: false` — der Pfad hängt
+      damit nicht mehr an `GOTRUE_MAILER_AUTOCONFIRM`. Vorher verschickte
+      GoTrue bei falscher Einstellung statt des Magic-Links eine englische
+      Signup-Bestätigung, und zwar **nur** für Neu-Einladungen, während
+      bestehende Crew nichts merkte. Der Test bleibt Pflicht: ohne ihn fällt
+      eine kaputte Kontoanlage erst beim nächsten Törn auf.
 - [ ] **Törn öffnen:** Buchungen, Bilanz, Schulden zeigen die alten Daten.
 - [ ] **Bilanz-Summe je Törn = 0.**
 - [ ] **Realtime:** Törn in zwei Browsern öffnen, in einem eine Buchung
@@ -907,6 +910,243 @@ die Korrektur vorab an denselben Produktionsdaten bewiesen.
 > ⚠️ Ohne `rollback;` löscht `purge_trip_data` wirklich. Das Semikolon ist hier
 > kein Stilmittel.
 
+### Konto-Anker (Sicherheitsrunde 2026-11, Slice 1)
+
+Jedes Auth-Konto, das die App anlegt oder für einen Login vorbereitet, trägt
+in `app_metadata.bordkasse_email` einen **Anker** (nur per Service-Role
+schreibbar). `getCurrentPerson` verknüpft eine Ghost-Person nur bei
+passendem Anker und legt neue Personen nur für `ADMIN_EMAILS` an. Für
+Bestandskonten gibt es einen einmaligen Backfill:
+`webapp/supabase/ops/backfill-auth-anchor-2026-11.sql` (keine Migration).
+
+Reihenfolge: **Slice 0** (Lagebild, kein Missbrauch) → **Slice 1** gemergt
+und deployt → **Backfill** (Lauf 1 ohne Variable liest nur; Lauf 2 mit
+`-v expect=<zu_ankern aus Lauf 1>` schreibt und bricht ab, wenn sich die
+Zahl inzwischen geändert hat; als temporärer Task im `db`-Container,
+`psql -U supabase_admin … --single-transaction -f`)
+→ **Slice 2** (`DISABLE_SIGNUP=true`, Kong-Allowlist). Der Backfill gibt nur
+Zahlen aus. Geankert werden nur verknüpfte Konten, deren Adresse zur Person
+passt.
+
+> ⚠️ **Abfrage A3 vor dem Deploy von Slice 1 lesend gegen Prod laufen lassen
+> (Erwartung 0).** A3 zählt verknüpfte Konten mit abweichender oder fehlender
+> Personen-Adresse. Abweichend heißt: das Konto hat seine Adresse über GoTrue
+> geändert — die App setzt es auf die Personen-Adresse zurück, sobald die
+> besetzte Adresse angefragt wird. Fehlend (keine `persons_private`-Zeile)
+> heißt: die App kennt die rechtmäßige Adresse nicht und verweigert für die
+> Konto-Adresse den Login-Link (`linked_without_address`), bis die Zeile von
+> Hand nachgetragen ist.
+>
+> **Restrisiko bis Slice 2:** Solange Signup und `PUT /auth/v1/user` offen
+> sind, lässt sich diese Aussperrung über GoTrue gezielt auslösen, sofern es
+> verknüpfte Konten ohne `persons_private`-Zeile gibt. A3 = 0 vor dem Deploy
+> deckt das ab. Mit Slice 2 (Kong-Allowlist, siehe unten) sind beide Wege für
+> den anon-Key gesperrt.
+
+### Kong-Allowlist, Signup aus, Sitzungsdauer (Sicherheitsrunde 2026-11, Slice 2)
+
+**Befund.** `/auth/v1/*` war für den anon-Consumer (öffentlicher anon-Key aus
+dem Browser-Bundle) komplett offen: `signup` (Konto ohne Postfach), `PUT /user`
+(E-Mail/Passwort ändern; mit `GOTRUE_MAILER_AUTOCONFIRM=true` ohne
+Bestätigung), Passwort-Grant am Magic-Link vorbei, und
+`otp`/`magiclink`/`recover`/`resend` als Mail-Flut gegen das **globale**
+Kontingent `GOTRUE_RATE_LIMIT_EMAIL_SENT` (alle App-Aufrufe kommen über
+dieselbe Server-IP, das App-Rate-Limit schützt GoTrue also nicht).
+Refresh-Tokens liefen unbegrenzt.
+
+**Allowlist in `kong.yml`.** Für den anon-Key erreichbar sind nur noch:
+
+| Methode + Pfad | Wer braucht es (per Grep belegt) |
+| --- | --- |
+| `POST /auth/v1/token?grant_type=refresh_token` | Token-Refresh: `@supabase/ssr` in `proxy.ts`/Server-Clients, Browser-Client in `components/realtime-trip.tsx` |
+| `GET /auth/v1/user` | `getUser` in `proxy.ts`, `app/page.tsx`, `lib/auth/get-current-person.ts`, `/auth/verify` |
+| `POST /auth/v1/logout` | `signOut` (`app/profile/actions.ts`, `/auth/verify`) |
+| `verify`, `callback`, `authorize`, `.well-known/jwks.json`, `sso/saml/*` | wie bisher offen (ohne Key); `verifyOtp` in `/auth/verify` |
+
+Alles andere fällt in die Catch-all `/auth/v1/`, deren ACL nur noch die Gruppe
+`admin` (Service-Role-Key) zulässt → anon bekommt **403**. Über `admin` laufen
+Kontoanlage (`ensureAuthUser`) und der Magic-Link-Versand: `signInWithOtp`
+nutzt seit Slice 2 `lib/supabase/otp-mailer.ts` (Service-Role-Key, cookielos)
+in der Login-Action und in `sendInvitationMagicLink`. Die 403 kommt bewusst
+aus der ACL und nicht aus `request-termination`: Routing passiert vor der
+Authentifizierung, eine Terminierungs-Route würde auch den Service-Role-Key
+aussperren.
+
+Technische Details (Kong 3.9, `KONG_ROUTER_FLAVOR=expressions`): die drei
+anon-Routen sind `expression`s mit `priority: 1000` und exaktem Pfadvergleich
+(`==`); jede Abweichung (Slash am Ende, Großschreibung, Kodierung) landet in
+der Catch-all und ist für anon gesperrt. Die Refresh-Route entfernt per
+`request-transformer` jeden `grant_type` aus Query und Body und setzt genau
+`grant_type=refresh_token` neu — GoTrue liest den Grant per
+`r.FormValue("grant_type")` (erster Wert, auch URL-kodierte Schlüssel wie
+`grant%5Ftype`). ⚠️ Kong-Eigenheit: ein leerer Query-Schlüssel
+(`?grant_type&grant_type=refresh_token`) löst im Router einen Lua-Fehler aus
+(HTTP 500, nur diese Anfrage, nichts wird geöffnet).
+
+**GoTrue-Variablen** (`docker-compose.yml`, `.env.example`):
+
+| Variable | Wert | Anmerkung |
+| --- | --- | --- |
+| `DISABLE_SIGNUP` | `true` | Compose-Default `true`, aber in Coolify steht heute explizit `false` → **von Hand umstellen**. |
+| `GOTRUE_SESSIONS_INACTIVITY_TIMEOUT` | `2160h` (90 Tage) | Compose-Default; in Coolify nichts nötig. ⚠️ Ein **leerer** Wert ließe GoTrue v2.189 beim Start abstürzen (`converting '' to type *time.Duration`, lokal belegt) — deshalb der `:-`-Default. |
+| `GOTRUE_MAILER_OTP_LENGTH` | `10` (fest in Compose) | Grill-Fund: das offene `POST /verify` hat kein Limit pro Adresse; der `token_hash` im Link ist `sha224(email + otp)`. Mit 6 Stellen war ein ausgelöster Link lokal in einer Stunde zu ~40 % erratbar. Die Crew merkt nichts (Mail enthält nur den Link). |
+
+`GOTRUE_MAILER_AUTOCONFIRM` bleibt `true` (sonst englische Signup-Bestätigung
+statt Magic-Link); `PUT /user` ist stattdessen in Kong gesperrt.
+
+**Reihenfolge (Prod).** Slice 1 gemergt und deployt → Anker-Backfill
+(optional, A3 = 0) → **Slice 2 in genau dieser Reihenfolge:**
+
+1. **App zuerst.** PR mergen und warten, bis der Coolify-Build der App fertig
+   und live ist. Die neue App verschickt den OTP mit dem Service-Role-Key und
+   funktioniert auch gegen das alte Kong. Die **alte** App schickt ihn mit dem
+   anon-Key — läuft die Kong-Sperre vor ihr, scheitern alle Login- und
+   Einladungsmails mit 403 (lokal belegt). ⚠️ Hat die Supabase-Ressource in
+   Coolify Auto-Deploy auf `main`, würde sie die neue `kong.yml` beim Merge
+   sofort übernehmen — dann vor dem Merge Auto-Deploy der Supabase-Ressource
+   abschalten oder das Fenster (Build-Dauer der App) bewusst in Kauf nehmen.
+2. **Dann Supabase-Ressource:** in Coolify `DISABLE_SIGNUP=true` setzen,
+   Ressource neu deployen (zieht `kong.yml` + Compose aus dem Repo, startet
+   Kong und GoTrue neu). Kontrolle: `docker exec <auth-container> env | grep
+   -E 'DISABLE_SIGNUP|INACTIVITY|OTP_LENGTH'`.
+3. **Bestehende Sessions** aus der offenen Zeit bleiben gültig (Refresh ist
+   weiter erlaubt). Laut Lagebild gibt es zwei unverknüpfte Konten mit
+   Passwort-Session aus dem Oktober — prüfen und ggf. deren Sessions
+   widerrufen bzw. die Konten löschen (Nutzerentscheidung).
+4. **Manuell prüfen:** Login über die Domain, Erst-Einladung einer
+   Testadresse (gebrandete Mail), Live-Update (Realtime) eines Törns.
+
+**Probe.** `webapp/supabase/self-host/probe-auth-allowlist.mjs` stellt die
+Angriffe gegen einen **lokalen** Self-Host-Stack nach (verweigert alles außer
+127.0.0.1/localhost). Ergebnis lokal (GoTrue v2.189, Kong 3.9.3), ohne → mit
+Fix: Signup 200 mit Session → 403; `PUT /user {email}`/`{password}` 200 →
+403; Passwort-Grant 200 mit Session → 403 (auch `?grant_type=password&grant_type=refresh_token`
+und `grant%5Ftype=password`, ohne Fix je mit Session); Refresh 200 → 200;
+120× `/otp` (anon) 1× 200 + 119× 429 → 120× 403, danach Login über den
+Service-Role-Pfad weiter möglich; `GET /user`, `POST /logout`, `/verify`,
+CORS-Preflights und Realtime unverändert.
+
+### DB-Härtung: anon ohne Rechte, JWT-Secret aus der Datenbank (Sicherheitsrunde 2026-11, Slice 18)
+
+Zwei unabhängige Teile, beide heute nicht ausnutzbar, aber Fallen für später:
+
+- **Migration `0066_anon_default_privileges.sql`:** `anon` verliert jedes
+  Recht auf Tabellen/Views/Sequenzen und eigene Funktionen in `public`;
+  neue Funktionen der Rolle `postgres` sind nicht mehr für PUBLIC/anon
+  ausführbar (ob `authenticated`/`service_role` sie per Vorgabe bekommen, ist
+  umgebungsabhängig — neue Funktionen deshalb immer explizit freigeben, siehe
+  CLAUDE.md). Auf bestehenden Funktionen behalten `authenticated` und
+  `service_role` exakt ihren Stand —
+  einzige Ausnahme: `cleanup_login_rate_limit()` (SECURITY DEFINER, laut 0036
+  „nur service_role“) war über die Schema-Vorgabe auch für `authenticated`
+  offen und ist jetzt service-only. Gehört ein Nicht-Extension-Objekt in
+  `public` nicht `postgres`, bricht die Migration ab (sonst bliebe die
+  Härtung still lückenhaft).
+  Die App nutzt `anon` in `public` nirgends (Login/RPC über Service-Role,
+  Lesen/Realtime erst nach dem Login als `authenticated`).
+- **JWT-Secret:** `volumes/db/jwt.sql` hatte bei der Erstinitialisierung
+  `app.settings.jwt_secret` als Datenbankeinstellung gesetzt, PostgREST setzte
+  sie über `PGRST_APP_SETTINGS_JWT_SECRET` zusätzlich in **jeder** Anfrage.
+  Per `current_setting()` war das Secret damit für jede Rolle lesbar (auch
+  `anon`) — wer es kennt, kann sich Service-Role-Tokens signieren. Nichts in
+  der Datenbank liest die Einstellung (pgTAP `db_hardening_test.sql`).
+  Die Compose-Variable ist entfernt, `jwt.sql` setzt das Secret bei einer
+  Neuinstallation nicht mehr. Die Datenbankeinstellung bestehender
+  Installationen räumt `supabase/ops/reset-jwt-setting-2026-11.sql` ab —
+  **als `supabase_admin`**, denn `postgres` darf sie nicht zurücksetzen
+  („permission denied to set parameter“; darum kein Migrationsschritt).
+
+**Vorab lesen** (temporärer Task, Container `db`, `psql -U postgres -d postgres -Atc "…"`),
+nur Zahlen, zur Dokumentation des Ausgangsstands:
+
+```sql
+-- Nicht-Extension-Objekte in public, die NICHT postgres gehören (erwartet: 0;
+-- sonst bricht 0066 bewusst ab — erst Eigentümer klären)
+select (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+         where n.nspname='public' and c.relkind in ('r','p','v','m','f','S')
+           and c.relowner<>'postgres'::regrole
+           and not exists(select 1 from pg_depend d where d.classid='pg_class'::regclass and d.objid=c.oid and d.deptype='e'))
+     + (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+         where n.nspname='public' and p.proowner<>'postgres'::regrole
+           and not exists(select 1 from pg_depend d where d.classid='pg_proc'::regclass and d.objid=p.oid and d.deptype='e'));
+-- Tabellen/Views mit irgendeinem anon-Recht (vor 0066: alle; danach 0)
+select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+ where n.nspname='public' and c.relkind in ('r','p','v','m','f')
+   and not exists(select 1 from pg_depend d where d.classid='pg_class'::regclass and d.objid=c.oid and d.deptype='e')
+   and has_table_privilege('anon', c.oid, 'SELECT,TRUNCATE,REFERENCES,TRIGGER');
+-- Funktionen (ohne Extensions), die anon ausführen darf (danach 0)
+select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='public'
+   and not exists(select 1 from pg_depend d where d.classid='pg_proc'::regclass and d.objid=p.oid and d.deptype='e')
+   and has_function_privilege('anon', p.oid, 'EXECUTE');
+-- liest irgendetwas app.settings.*? (erwartet: 0 — sonst NICHT zurücksetzen)
+select (select count(*) from pg_proc where prosrc ilike '%app.settings%')
+     + (select count(*) from pg_views where definition ilike '%app.settings%')
+     + (select count(*) from pg_policies
+         where coalesce(qual,'')||coalesce(with_check,'') ilike '%app.settings%');
+-- Migrationsstand (vorher: muss 0065 sein; nach Schritt 2: 0066)
+select max(version) from supabase_migrations.schema_migrations;
+-- JWT-Secret als Datenbankeinstellung gesetzt? (nur ja/nein, nie den Wert)
+select exists(select 1 from pg_db_role_setting s, unnest(s.setconfig) c
+ where s.setrole=0 and c like 'app.settings.jwt_secret=%');
+```
+
+**Reihenfolge Produktion:**
+
+1. **Lese-Abfragen oben** ausführen und notieren (Eigentümer-Abfrage `0`,
+   `app.settings`-Leser `0`, Migrationsstand `0065`).
+2. **Migration 0066** per temporärem Task einspielen (wie „Neue Migration
+   einspielen“: `psql -U postgres … --single-transaction`, danach Version
+   `0066` / `anon_default_privileges` im Ledger nachtragen). Reihenfolge zur
+   App egal — die App braucht `anon` nicht.
+3. **`reset-jwt-setting-2026-11.sql`** als `supabase_admin` (Aufruf im
+   Skriptkopf). Ausgabe: vorher `t`, nachher `f`, `jwt_exp` `t`.
+   ⚠️ Hat die Supabase-Ressource Auto-Deploy auf `main`, startet der Merge
+   sie sofort mit der neuen Compose-Datei neu — dann Schritt 2 und 3 **vor**
+   dem Merge laufen lassen (in der `wget`-URL den Branch statt `main`).
+4. **Danach** die Supabase-Ressource neu deployen (zieht die neue
+   `docker-compose.yml`, PostgREST startet ohne `PGRST_APP_SETTINGS_JWT_SECRET`
+   und alle Dienste bauen ihre DB-Verbindungen neu auf). Diese Reihenfolge
+   ist Absicht: `ALTER DATABASE … RESET` wirkt nur auf NEUE Sitzungen — erst
+   zurücksetzen, dann neu starten, dann trägt keine Sitzung den Wert mehr.
+   Umgekehrt behielten Pool-Verbindungen, die zwischen Neustart und Reset
+   entstehen, den Wert bis zu ihrem Ende.
+5. **Prüfen:** die Lese-Abfragen → `0`, `0`, `0`, `0`, `0066`, `f`; Login
+   über die Domain, Bilanz eines Törns lädt, Live-Update (Realtime) eines
+   Törns kommt an — auch **nach einem Tab-Reload und nach einem
+   Token-Refresh** (Realtime-Kanal mit neuem JWT); `curl -s "$URL/rest/v1/trips?select=id" -H "apikey: $ANON"`
+   → `permission denied` (HTTP 401) statt `[]`.
+
+**Realtime-Nebenwirkung (bewusst):** ein anon-Abo ohne Filter nimmt
+Realtime an; nach 0066 bekommt es bei INSERT/UPDATE auf publizierte Tabellen
+nur `{schema, table, type}` + „401 Unauthorized“ (Zeitpunkt einer Änderung,
+keine Daten, keine `trip_id`). Im Gegenzug enthält ein DELETE-Event für anon
+den Primärschlüssel nicht mehr (Spalten ohne SELECT-Recht entfallen) — die in
+Slice 14 befürchtete Lücke ist für anon damit zu. Abos MIT Filter
+(`trip_id=eq.…`, wie `realtime-trip.tsx` sie anlegt) lehnt Realtime für eine
+anon-Sitzung jetzt schon beim Abonnieren ab („invalid column for filter“ —
+`realtime.subscription_check_filters` prüft `has_column_privilege`); vorher
+wurde das Abo angenommen, lieferte wegen RLS aber keine Events. Keine
+Regression: die App abonniert erst nach dem Login als `authenticated`.
+Nicht per `GRANT SELECT (id) … TO anon` „reparieren“.
+
+**Lokal belegt** (supabase/postgres 17.6, CLI-Stack, Migration in einer
+zurückgerollten Transaktion): alle pgTAP-Dateien grün; als `anon`
+„permission denied“ auf Tabellen, Views und Policy-Helfer; als
+`authenticated` mit JWT-Claims (wie PostgREST) Törns, Bilanz, Personen und
+`simplify_debts` unverändert lesbar; das Ops-Skript läuft als
+`supabase_admin` und setzt die Einstellung zurück. **Nicht lokal belegt:**
+Neustart von PostgREST/Realtime aus dieser Compose-Datei per HTTP (Self-Host-
+Stack nicht gestartet) — Schritt 5 ist darum Pflicht.
+
+**Nicht geändert:** die Vorgaben der Rolle `supabase_admin` (volle Rechte inkl.
+`anon` für Objekte, die supabase_admin in `public` anlegt) — `postgres` darf
+sie nicht ändern („permission denied to change default privileges“). Unsere
+Migrationen laufen als `postgres`; wer je als `supabase_admin` Objekte in
+`public` anlegt, muss die Rechte von Hand setzen. `JWT_SECRET` bleibt in der
+Env des `db`-Containers (nur bei der Erstinitialisierung gelesen; Ändern
+würde den Container beim Deploy neu erzeugen, ohne Nutzen).
+
 ---
 
 ## 11. Rollback
@@ -987,3 +1227,53 @@ Schritt 4a.
 **Seed-UUIDs.** Zod v4 `.uuid()` ist strikt. Platzhalter wie
 `aaaaaaaa-0000-0000-…` werden abgelehnt („Ungültige Auswahl."). Konvention:
 Versions-Nibble `4`, Variant `8`.
+
+## Image aus GitHub Actions (statt Build auf web-1)
+
+**Warum:** Der Next-Build hat web-1 am 2026-11-26 mehrfach eingefroren (RAM). Der Build läuft
+deshalb auf GitHub; Coolify zieht nur noch das fertige Image.
+
+**Ablauf:** Bei jedem Push auf `main` (Änderungen unter `webapp/`) baut
+`.github/workflows/build-image.yml` das Image und pusht es nach
+`ghcr.io/jannik96d/bordkasse-app` mit den Tags `<commit-sha>` und `latest`. Der Workflow lässt sich
+auch von Hand starten (Actions → „Image bauen“ → Run workflow).
+
+**Build-Werte:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`NEXT_PUBLIC_APP_ORIGIN` (optional `NEXT_PUBLIC_VAPID_PUBLIC_KEY`) liegen als **Repository-Variablen**
+(Settings → Secrets and variables → Actions → Variables). Sie sind öffentlich (stehen im
+ausgelieferten JS). Geheimnisse (Service-Role-Key, SMTP, `CRON_SECRET`, VAPID-Private-Key) gehören
+NICHT ins Image und bleiben in Coolify als **Runtime**-Variablen. Ändert sich einer der
+`NEXT_PUBLIC_*`-Werte (z. B. Domainwechsel), muss die Repository-Variable angepasst und das Image neu
+gebaut werden.
+
+⚠️ **Coolify-Buildtime-Werte sind wirkungslos.** Seit der Umstellung auf `Dockerfile.image` wird in
+Coolify nichts mehr gebaut; ein `NEXT_PUBLIC_*`-Wert, der nur in Coolify geändert wird, kommt nie im
+Image an. Alle `NEXT_PUBLIC_*`-Werte (inkl. des optionalen `NEXT_PUBLIC_VAPID_PUBLIC_KEY` für
+Web-Push) müssen als GitHub-Repository-Variablen gesetzt sein. Eine Änderung braucht immer: Variable
+anpassen → Workflow „Image bauen“ neu laufen lassen → in Coolify Redeploy. Der Workflow prüft vor dem
+Build, dass `NEXT_PUBLIC_APP_ORIGIN` und `NEXT_PUBLIC_SUPABASE_URL` die Form `https://host` haben
+(kein Pfad, kein `/` am Ende) und bricht sonst ab.
+
+**Einmalige Umstellung in Coolify (manuell, nach dem ersten erfolgreichen Workflow-Lauf):**
+
+Eine Git-basierte Coolify-App lässt sich nicht auf das Build Pack „Docker Image“ umstellen (die
+Auswahl kennt nur Railpack/Nixpacks/Static/Dockerfile/Compose). Deshalb bleibt es bei „Dockerfile“,
+aber mit einer winzigen `webapp/Dockerfile.image` (`FROM ghcr.io/jannik96d/bordkasse-app:${IMAGE_TAG}`):
+
+1. In GitHub: Package `bordkasse-app` auf **Public** stellen (das Image enthält nur gebauten Code und
+   öffentliche Werte; alternativ privat lassen und auf dem Server `docker login ghcr.io` mit einem
+   Token mit `read:packages` hinterlegen).
+2. Coolify: App „Bordkasse App“ → General → Build & deploy → **Dockerfile location** von `/Dockerfile`
+   auf `/Dockerfile.image` ändern (Base Directory bleibt `/webapp`). Alles andere (Port 3000,
+   Container-Name `bordkasse-app`, Domain, Healthcheck, Runtime-Variablen) bleibt unverändert. Die
+   Variablen mit „Available at Buildtime“ sind danach wirkungslos, aber harmlos.
+3. Redeploy; danach `/login` und einen Login prüfen.
+
+**Version festnageln / Rollback:** In Coolify die Buildtime-Variable `IMAGE_TAG` auf einen Commit-SHA
+setzen (Tags `<sha>` stehen in ghcr.io); ohne Wert gilt `latest`.
+
+**Rückweg:** Dockerfile location wieder auf `/Dockerfile` stellen und neu deployen (baut dann wieder auf web-1).
+
+**Deploys:** weiterhin manuell (Redeploy in Coolify) — ein Push baut nur das Image. Mit dem Image
+dauert ein Deploy Sekunden statt Minuten und belastet den Server nicht. Nicht mehrere Redeploys kurz
+hintereinander auslösen.

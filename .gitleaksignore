@@ -1,0 +1,23 @@
+# Gezielte Freigaben bekannter Fehlalarme (je Fingerprint = Commit:Datei:Regel:Zeile).
+# gitleaks liest diese Datei automatisch. Nie ganze Dateien freigeben, und nur
+# nach Prüfung, dass der Fund KEIN echtes Secret ist (sonst rotieren!).
+
+# Öffentliche VAPID-Schlüssel (uncompressed EC-Public-Keys) in einem Test — öffentlich per Definition.
+664b9ad7c24bb9553d984731f920426dcac6ab98:webapp/__tests__/push-vapid-rotation.test.ts:generic-api-key:27
+664b9ad7c24bb9553d984731f920426dcac6ab98:webapp/__tests__/push-vapid-rotation.test.ts:generic-api-key:29
+
+# .env.example: `JWT_SECRET=` ist ein leerer Platzhalter; der Treffer entsteht, weil die Regel über den Zeilenumbruch hinweg die Folgezeile erfasst.
+89fda837db3975cd0d1cc22e173b48e8aba14990:webapp/supabase/self-host/.env.example:generic-api-key:20
+
+# Demo-Seed: UUID einer lokalen Demo-Auth-User-ID, kein Geheimnis (hohe Entropie löst die generische Regel aus).
+8b7818e99c525dcdc1187f99445171e20ef61c4e:webapp/supabase/seed_demo.sql:generic-api-key:10
+
+# Slice 2 (PR #306): Wegwerf-Passwort im lokalen Probe-Skript probe-auth-allowlist.mjs
+# (läuft nur gegen localhost, Testkonto im lokalen Lab-Stack) — kein echtes Secret.
+# Seit dem Folge-Commit erzeugt das Skript die Passwörter zur Laufzeit; der Eintrag
+# deckt nur den Treffer in der Historie ab.
+6673f626ec2b1f67407bfbeef79675209095f9d6:webapp/supabase/self-host/probe-auth-allowlist.mjs:generic-api-key:103
+
+# Slice 10 (PR #312): Test-Dummy für CRON_SECRET in purge-cron-orphans.test.ts, kein echtes Secret.
+# Seit dem Folge-Commit wird der Wert zur Laufzeit erzeugt; der Eintrag deckt nur den Treffer in der Historie ab.
+0d26380a3fc2962249f0177b1f3c969f004a6cea:webapp/__tests__/purge-cron-orphans.test.ts:generic-api-key:14

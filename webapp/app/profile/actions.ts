@@ -1,11 +1,14 @@
 "use server";
 
 import { z } from "zod";
+import { dbErr } from "@/lib/errors";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
+import { pinAlcoholFlagInStartedTrips } from "@/lib/db/alcohol-pin";
+import { todayIso } from "@/lib/utils";
 
 const ProfileSchema = z.object({
   display_name: z
@@ -37,12 +40,40 @@ export async function updateProfile(
   }
 
   const supabase = createAdminClient();
+
+  // Slice 9 (Sicherheitsrunde 2026-11): das Profil-Flag ist nur noch
+  // Vorbelegung für künftige Törns. Ändert es sich, wird der BISHERIGE Wert
+  // vorher in alle Mitgliedschaften festgeschrieben, die keinen eigenen Wert
+  // haben und deren Törn begonnen hat oder Buchungen trägt — sonst zahlte
+  // man mit „trinke nicht" nach dem Törn rückwirkend weniger (siehe
+  // lib/db/alcohol-pin.ts). Fail-closed: scheitert das Lesen/Festschreiben,
+  // wird das Profil NICHT geändert.
+  const { data: current, error: curErr } = await supabase
+    .from("persons")
+    .select("is_alcoholic")
+    .eq("id", person.id)
+    .maybeSingle();
+  if (curErr || !current) {
+    if (curErr) console.error("[bordkasse:db] updateProfile read:", curErr.message);
+    return { status: "error", message: "Profil konnte nicht geladen werden. Bitte erneut versuchen." };
+  }
+  const previous = (current as { is_alcoholic: boolean | null }).is_alcoholic ?? false;
+  if (previous !== parsed.data.is_alcoholic) {
+    const pin = await pinAlcoholFlagInStartedTrips(supabase, person.id, previous, todayIso());
+    if (!pin.ok) {
+      return {
+        status: "error",
+        message: "Die Angabe zum Alkohol konnte nicht gespeichert werden. Bitte erneut versuchen.",
+      };
+    }
+  }
+
   const { error } = await supabase
     .from("persons")
     .update(parsed.data)
     .eq("id", person.id);
 
-  if (error) return { status: "error", message: error.message };
+  if (error) return { status: "error", message: dbErr(error, "Profil konnte nicht gespeichert werden. Bitte erneut versuchen.") };
 
   revalidatePath("/profile");
   return { status: "ok" };
@@ -146,8 +177,9 @@ export type DeleteAccountState =
  * `deleteUser` ungültig, der nächste Request-Roundtrip schickt ihn zum
  * Login.
  *
- * Wenn der User in einem aktiven Trip Buchungen hat, wird die Löschung
- * abgewiesen — Bilanz würde sonst inkonsistent.
+ * Wenn der User Mitglied eines laufenden oder künftigen Trips ist (mit oder
+ * ohne eigene Buchungen), wird die Löschung abgewiesen — die Anteile hängen
+ * an der Mitgliedschaft, die Bilanz würde sich sonst verschieben (0063).
  *
  * ⚠️ Die Function nimmt die zu löschende Person als PARAMETER entgegen
  * statt sie serverseitig aus dem JWT zu bestimmen (die alte
@@ -196,6 +228,18 @@ export async function deleteMyAccount(
       status: "error",
       message:
         "Du streckst in einem laufenden Törn eine weitere Zahlung (z. B. An-/Abreise) vor. Bitte warte bis nach dem Törnende oder lass vorher vom Skipper eine andere Person als vorstreckende Person eintragen.",
+    };
+  }
+  if (result === "is_active_member") {
+    // Migration 0063: Mitglied eines laufenden oder künftigen Törns — auch
+    // ohne eigene Buchung. „Gleichmäßig"/„An Bord"/„Zeitanteilig" verteilen
+    // allein über die Mitgliedschaft; ein Entfernen würde die Anteile auf die
+    // Crew verschieben, ein Verbleiben als anonymisiertes Mitglied würde die
+    // Person an allen künftigen Ausgaben beteiligen.
+    return {
+      status: "error",
+      message:
+        "Du bist noch Crewmitglied in einem laufenden oder geplanten Törn. Bitte warte bis nach dem Törnende. Bei einem geplanten Törn kann dich der Skipper vorher aus der Crew austragen, bei einem laufenden über „Ersetzen“ (⇄) als abgereist eintragen. Bist du selbst Skipper, geht das erst nach dem Törnende.",
     };
   }
   if (result === "not_authenticated") {

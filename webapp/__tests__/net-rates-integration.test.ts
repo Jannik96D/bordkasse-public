@@ -170,7 +170,7 @@ describe("zweiter Versuch nach abgerissener Antwort", () => {
     expect(await recordPayment({ status: "idle" }, form())).toEqual({ status: "ok", duplicate: true });
     expect(booked(f).map((r) => r.amount)).toEqual([275, 75]);
     // Die Spalte ist UUID — auch der abgeleitete Schlüssel muss eine sein.
-    for (const r of booked(f)) expect(String(r.idempotency_key)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    for (const r of booked(f)) expect(String(r.idempotency_key)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(sendMail).not.toHaveBeenCalled();
   });
 

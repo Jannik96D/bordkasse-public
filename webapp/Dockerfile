@@ -38,7 +38,10 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.16.0 --activate
-COPY package.json pnpm-lock.yaml ./
+# pnpm-workspace.yaml trägt overrides + Build-Freigaben und MUSS mit ins Image:
+# ohne sie passt die Lockfile-`overrides:`-Sektion nicht zur Konfiguration und
+# `--frozen-lockfile` bricht ab.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # --frozen-lockfile: der Build scheitert, wenn package.json und Lockfile
 # auseinanderlaufen, statt stillschweigend andere Versionen zu ziehen.
 RUN pnpm install --frozen-lockfile
@@ -72,6 +75,14 @@ RUN test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" || \
 RUN test -n "$NEXT_PUBLIC_APP_ORIGIN" -o -n "$NEXT_PUBLIC_SITE_URL" || \
       (echo "FEHLER: NEXT_PUBLIC_APP_ORIGIN (oder NEXT_PUBLIC_SITE_URL) fehlt beim Build — Magic-Links wären kaputt." >&2; exit 1)
 
+# Speicher des Builds deckeln: Der Server (Hetzner, mehrere Dienste) hat wenig
+# freien RAM; am 2026-11-26 hat ein ungedeckelter `next build` den Host zum
+# Hängen gebracht (Kompilieren 11,6 statt ~1 min). Next 16 baut standardmäßig mit
+# Turbopack (nativ, per NODE_OPTIONS NICHT deckelbar) — `pnpm build` nutzt
+# deshalb Webpack (`next build --webpack`), der V8-Heap ist auf 2 GB begrenzt.
+# Bei „JavaScript heap out of memory“ auf 3072 erhöhen. Telemetrie aus.
+ENV NODE_OPTIONS=--max-old-space-size=2048 \
+    NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
 # ── Laufzeit ─────────────────────────────────────────────────────────────

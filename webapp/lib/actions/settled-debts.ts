@@ -13,6 +13,8 @@ import { pushRecipients } from "@/lib/notify/recipients";
 import { debtSettledPush } from "@/lib/notify/payloads";
 import { formatDate } from "@/lib/utils";
 import { appOrigin } from "@/lib/auth/origin";
+import { resolveReplyTo } from "@/lib/email/reply-to";
+import { withinActionLimit } from "@/lib/auth/action-rate-limit";
 
 const ToggleSchema = z.object({
   trip_id: z.string().uuid(),
@@ -25,7 +27,7 @@ const ToggleSchema = z.object({
 
 /**
  * Markiert eine Überweisung als bezahlt (oder hebt die Markierung auf).
- * Ein Häkchen ist eine echte Zahlung (Migration 0063): es senkt die Salden,
+ * Ein Häkchen ist eine echte Zahlung (Migration 0068): es senkt die Salden,
  * `simplify_debts` liefert danach nur noch den Rest. Aufheben geht über die ID
  * der Zahlung.
  *
@@ -40,7 +42,18 @@ export async function toggleDebtSettled(input: {
   settled: boolean;
   /** Pflicht beim Aufheben. */
   settlementId?: string;
-}): Promise<{ ok: boolean; message?: string; mailsSent?: number; mailsFailed?: number }> {
+}): Promise<{
+  ok: boolean;
+  message?: string;
+  mailsSent?: number;
+  mailsFailed?: number;
+  /**
+   * false = es ging bewusst KEINE Benachrichtigung raus (Häkchen war schon
+   * gesetzt, Limit `debt-mail` erreicht oder Versand abgebrochen) — die UI
+   * zeigt dann neutral „Als bezahlt markiert" statt „… benachrichtigt".
+   */
+  notified?: boolean;
+}> {
   const parsed = ToggleSchema.safeParse({
     trip_id: input.tripId,
     from_person_id: input.fromPersonId,
@@ -100,6 +113,19 @@ export async function toggleDebtSettled(input: {
     }
     const row = ((rows ?? []) as Array<{ id: string; amount: number | string }>)[0];
     if (!row) {
+      // Schon abgehakt (Doppelklick, veraltete Seite): kein Fehler, keine zweite Mail.
+      const { data: done } = await supabase
+        .from("settled_debts")
+        .select("id")
+        .eq("trip_id", trip_id)
+        .eq("from_person_id", from_person_id)
+        .eq("to_person_id", to_person_id)
+        .eq("amount", amount)
+        .eq("applies", true);
+      if (done && done.length > 0) {
+        revalidateMoneyPaths(trip_id);
+        return { ok: true, mailsSent: 0, mailsFailed: 0, notified: false };
+      }
       return {
         ok: false,
         message: "Diese Schuld gibt es nicht (mehr). Lade die Seite neu und versuche es erneut.",
@@ -122,7 +148,14 @@ export async function toggleDebtSettled(input: {
     // damit ein Teilfehler sichtbar wird (Toast „1 Mail nicht zugestellt").
     let mailsSent = 0;
     let mailsFailed = 0;
+    let notified = false;
+    // Slice 10: „bezahlt → offen → bezahlt" wäre ein echter Wechsel und würde
+    // jedes Mal mailen. Deshalb zusätzlich 10 Benachrichtigungen pro Stunde je
+    // (Akteur, Törn); darüber wird das Häkchen trotzdem gespeichert, nur
+    // Mail/Push entfallen (neutral, kein Fehler). Fail-open bei DB-Fehler.
+    const notifyAllowed = await withinActionLimit(`debt-mail:${auth.personId}:${trip_id}`, 10, 60 * 60);
     try {
+      if (!notifyAllowed) throw new Error("debt-mail-limit");
       const res = await sendDebtSettledMails(supabase, {
         tripId: trip_id,
         fromPersonId: from_person_id,
@@ -132,12 +165,17 @@ export async function toggleDebtSettled(input: {
       });
       mailsSent = res.sent;
       mailsFailed = res.failed;
+      notified = true;
     } catch (e) {
-      console.error("[bordkasse:debt-settled-mail]", e);
+      if (e instanceof Error && e.message === "debt-mail-limit") {
+        console.warn("[bordkasse:debt-settled-mail] Limit erreicht, keine Benachrichtigung");
+      } else {
+        console.error("[bordkasse:debt-settled-mail]", e);
+      }
     }
 
     revalidateMoneyPaths(trip_id);
-    return { ok: true, mailsSent, mailsFailed };
+    return { ok: true, mailsSent, mailsFailed, notified };
   } else {
     if (!settlement_id) return { ok: false, message: "Zahlung nicht gefunden. Bitte Seite neu laden." };
     const { data: existing, error: readError } = await supabase
@@ -293,6 +331,7 @@ async function sendDebtSettledMails(
   // auch Vorstrecker und gleichzeitig Schuldner ist → erste Rolle gewinnt).
   // Erst alle Mails aufbauen (Observer- bzw. debt-settled-Template), dann in
   // EINEM gepoolten Batch nebenläufig verschicken (Fund E-5).
+  const replyTo = await resolveReplyTo(supabase, args.tripId, args.actorPersonId);
   const seen = new Set<string>();
   const jobs: { personId: string; message: MailMessage }[] = [];
 
@@ -342,7 +381,7 @@ async function sendDebtSettledMails(
           });
     jobs.push({
       personId: r.personId,
-      message: { to: email, subject: rendered.subject, html: rendered.html, text: rendered.text },
+      message: { to: email, subject: rendered.subject, html: rendered.html, text: rendered.text, replyTo },
     });
   }
 

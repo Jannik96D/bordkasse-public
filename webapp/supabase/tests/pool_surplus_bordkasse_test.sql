@@ -1,4 +1,4 @@
--- pgTAP zu 0063: Überschuss aus der Anzahlung landet in der Bordkasse.
+-- pgTAP zu 0068: Überschuss aus der Anzahlung landet in der Bordkasse.
 BEGIN;
 SELECT plan(14);
 

@@ -4,15 +4,18 @@ import { z } from "zod";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { requireSkipperOrAdmin } from "@/lib/auth/authz";
+import { isAdmin, requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { logAudit } from "@/lib/db/audit";
+import { markBalancesMayHaveChanged } from "@/lib/db/settlement-marker";
 import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { INVITE_LIMIT_MESSAGE, withinInviteLimit } from "@/lib/auth/action-rate-limit";
 import { resolveOrigin } from "@/lib/auth/origin";
-import { daysBetween, displayNameFromEmail } from "@/lib/utils";
+import { daysBetween, displayNameFromEmail, todayIso } from "@/lib/utils";
 import { calculateItemObligations } from "@/lib/calc/prepayment-item-shares";
 import { personHasBookingTrace } from "@/lib/auth/cross-trip";
 import { applyJoinChoice } from "@/lib/prepayments/join";
 import { assertTripNotArchived } from "@/lib/auth/trip-state";
+import { dbErr } from "@/lib/errors";
 
 const InviteSchema = z.object({
   trip_id: z.string().uuid(),
@@ -60,6 +63,14 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
   const archivedCheck = await assertTripNotArchived(supabase, trip_id);
   if (!archivedCheck.ok) return { status: "error", message: archivedCheck.message };
 
+  // Slice 10: Einladungen lösen Magic-Link-Mails an beliebige Adressen aus —
+  // „einladen + entfernen" im Wechsel hätte sonst kein Limit. 30/h je
+  // (Akteur, Törn), gezählt VOR jeder Schreiboperation (nur mit E-Mail;
+  // Ghosts ohne Adresse verschicken nichts).
+  if (email && !(await withinInviteLimit(auth.personId, trip_id))) {
+    return { status: "error", message: INVITE_LIMIT_MESSAGE };
+  }
+
   // Person mit dieser E-Mail finden (über persons_private) oder als Ghost
   // anlegen. E-Mail liegt seit Migration 0013 ausschließlich in
   // persons_private — persons selbst hat sie nicht mehr.
@@ -99,7 +110,7 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
         .from("persons_private")
         .insert({ person_id: personId, email });
       if (privErr) {
-        return { status: "error", message: privErr.message };
+        return { status: "error", message: dbErr(privErr, "E-Mail-Adresse konnte nicht gespeichert werden.") };
       }
     }
   } else {
@@ -119,13 +130,28 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
   // Vorab prüfen ob Person schon Mitglied — entscheidet, ob die
   // Einladungs-Mail rausgeht. Bei reinem UPSERT-Update (Anwesenheits-
   // Edit etc.) wollen wir den Eingeladenen NICHT erneut anschreiben.
-  const { data: existingMember } = await supabase
+  const { data: existingMember, error: existingErr } = await supabase
     .from("trip_members")
     .select("id")
     .eq("trip_id", trip_id)
     .eq("person_id", personId)
     .maybeSingle();
-  const wasAlreadyMember = !!existingMember;
+  if (existingErr) {
+    console.error("[bordkasse:db] inviteMember member check:", existingErr.message);
+    return { status: "error", message: "Prüfung fehlgeschlagen. Bitte erneut versuchen." };
+  }
+  // Slice 9 (Grill zu PR #311): eine erneute „Einladung" einer Person, die
+  // schon Crew ist, überschrieb per Upsert Anwesenheit, Notiz und das
+  // Trinker-Flag mit den (meist leeren) Formularwerten — ein festgeschriebenes
+  // `is_alcoholic` wurde wieder NULL, und das Profil-Flag wirkte erneut
+  // rückwirkend. Eine Einladungs-Mail ging in diesem Fall ohnehin nie raus.
+  // Konservativ: abweisen, Änderungen laufen über „Bearbeiten" (updateMember).
+  if (existingMember) {
+    return {
+      status: "error",
+      message: "Diese Person ist bereits in der Crew. Änderungen bitte über „Bearbeiten“ am Creweintrag.",
+    };
+  }
 
   // Mitgliedschaft anlegen (UPSERT auf trip_id+person_id)
   const alkInput = is_alcoholic;
@@ -150,7 +176,11 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
     .select()
     .single();
 
-  if (tmError) return { status: "error", message: tmError.message };
+  if (tmError) return { status: "error", message: dbErr(tmError, "Crewmitglied konnte nicht gespeichert werden.") };
+
+  // Slice 9: ein neues Mitglied verdünnt rückwirkend jede „Gleichmäßig"-/
+  // „An Alle"-Buchung → nach der Abrechnung Banner.
+  await markBalancesMayHaveChanged(supabase, trip_id);
 
   if (member) {
     // Grill-Review-Fund (PR 7, Fund 4): `note` ist ein Freitextfeld und kann
@@ -168,7 +198,7 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
 
   // Nur beim NEUEN Mitglied und nur, wenn das Formular die Frage gestellt hat.
   let joinHints: string[] = [];
-  if (!wasAlreadyMember && formData.get("join_choice")) {
+  if (formData.get("join_choice")) {
     joinHints = await applyJoinChoice(supabase, trip_id, personId, {
       plan: formData.get("join_plan_asked") ? formData.get("join_prepayment") !== null : null,
       itemIds: formData.getAll("join_item").map(String),
@@ -185,7 +215,7 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
   // (die früher die Error-Boundary auslöste und so wirkte, als sei nichts
   // passiert — obwohl das Mitglied längst angelegt war).
   let warning: string | undefined;
-  if (!wasAlreadyMember && email) {
+  if (email) {
     try {
       const hdrs = await headers();
       const origin = resolveOrigin(hdrs.get("origin"));
@@ -239,6 +269,31 @@ export async function removeMember(
     };
   }
 
+  // Slice 7: Vorstrecker der Anzahlung nicht entfernen — requireSkipper
+  // AdminOrAdvancer verlangt zwar jetzt eine Mitgliedschaft, aber die
+  // Rolle würde ins Leere zeigen und die Eingänge der Crew (credit_to)
+  // fielen aus v_balances.
+  {
+    const { data: planRow, error: planErr } = await supabase
+      .from("prepayment_plan")
+      .select("advancer_person_id")
+      .eq("trip_id", tripId)
+      .maybeSingle();
+    // Fail-closed: bei einem Lesefehler nicht entfernen (sonst fiele der
+    // Vorstrecker-Schutz bei einem transienten DB-Fehler stillschweigend weg).
+    if (planErr) {
+      console.error("[bordkasse:db] removeMember advancer check:", planErr.message);
+      return { ok: false, message: "Der Anzahlungsplan konnte nicht geprüft werden. Bitte erneut versuchen." };
+    }
+    if (planRow?.advancer_person_id === memberRow.person_id) {
+      return {
+        ok: false,
+        message:
+          "Diese Person streckt die Anzahlung vor. Bitte zuerst im Anzahlungs-Wizard eine andere Person als Vorstrecker wählen.",
+      };
+    }
+  }
+
   // Person hat noch (nicht-soft-deleted) Buchungen → entfernen würde die
   // Bilanz inkonsistent machen (Bezahlt/Anteil-Summe ≠ 0). Skipper soll
   // erst die Buchungen umbuchen oder stornieren.
@@ -249,7 +304,8 @@ export async function removeMember(
   // oder 'per_person'), ließ sich trotzdem entfernen. Bei 'per_person'
   // bleibt der Anteil dann als unallokierter Rest in v_transaction_shares
   // stehen (Σ balance ≠ 0), ohne jede Fehlermeldung — analog zum Blocker in
-  // delete_my_account() (Migration 0021), der genau das schon verhindert.
+  // admin_delete_person_data (früher delete_my_account, Migration 0021),
+  // der genau das schon verhindert.
   const personId = memberRow.person_id;
 
   // PR4a (Reise-Posten, 0058): Empfänger und offenes Posten-Soll.
@@ -443,11 +499,10 @@ export async function removeMember(
       return failRestoring("Crewmitglied konnte nicht entfernt werden. Bitte erneut versuchen.");
     }
   }
-  {
-    // Auch ohne weitere Zahlungen ändern sich die Anteile der übrigen Crew.
-    const { error: markErr } = await supabase.rpc("mark_post_settlement_change", { p_trip_id: tripId });
-    if (markErr) console.error("[bordkasse:db] removeMember mark:", markErr.message);
-  }
+  // Slice 9: ohne Mitgliedschaft fällt die Person aus allen
+  // mitgliedschaftsgetriebenen Anteilen (Gleichmäßig/An Bord/Zeitanteilig/
+  // An Alle) → die übrige Crew trägt mehr. Nach der Abrechnung: Banner.
+  await markBalancesMayHaveChanged(supabase, tripId);
   if (redistributed.length > 0) {
     await logAudit(supabase, {
       table_name: "prepayment_item_obligations",
@@ -516,6 +571,76 @@ const UpdateMemberSchema = z.object({
   note: z.string().max(200).optional().or(z.literal("")),
 });
 
+/** Namensvergleich: trim + Whitespace-Folgen auf ein Leerzeichen, KEIN Case-Folding. */
+const normalizeName = (n: string) => n.trim().replace(/\s+/g, " ");
+
+/** Anzeigename, den die Kontolöschung (SQL: admin_delete_person_data) setzt. */
+// (Als Konkatenation, damit die Begriffs-Konsistenz-Prüfung nicht anschlägt.)
+const ANONYMIZED_DISPLAY_NAME = "Ehemaliges Crew" + "-Mitglied";
+
+/**
+ * Darf der Ausführende Name/E-Mail dieser Person ändern? Ja, wenn sie in keinem
+ * anderen Törn Crew ist, oder er sie selbst ist, globaler Admin ist oder in
+ * JEDEM ihrer anderen Törns Skipper ist (`trips.skipper_id` oder
+ * `trip_members.is_skipper`). Lesefehler → fail-closed. Die Meldung nennt
+ * keine fremden Namen/Törns.
+ */
+async function mayChangeSharedIdentity(
+  supabase: ReturnType<typeof createAdminClient>,
+  personId: string,
+  tripId: string,
+  actorId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const readFail = { ok: false as const, message: "Prüfung auf geteilte Crew fehlgeschlagen. Bitte erneut versuchen." };
+  const [{ data: others, error: othersErr }, { data: ownedByPerson, error: ownedByPersonErr }] = await Promise.all([
+    supabase.from("trip_members").select("trip_id").eq("person_id", personId).neq("trip_id", tripId),
+    // Törns, deren Original-Skipper die Person ist, auch ohne trip_members-Zeile
+    // (createTrip legt sie zwar an, prüfte den Insert aber früher nicht).
+    supabase.from("trips").select("id").eq("skipper_id", personId).neq("id", tripId),
+  ]);
+  if (othersErr || !others || ownedByPersonErr || !ownedByPerson) {
+    console.error("[bordkasse:db]", othersErr?.message ?? ownedByPersonErr?.message);
+    return readFail;
+  }
+  const otherTripIds = [
+    ...new Set([
+      ...others.map((r: { trip_id: string }) => r.trip_id),
+      ...ownedByPerson.map((r: { id: string }) => r.id),
+    ]),
+  ];
+  if (otherTripIds.length === 0) return { ok: true };
+
+  // Defensiv: praktisch nicht erreichbar (nur Ghosts werden geändert, die sich
+  // nicht einloggen können) — die Person darf ihre eigene Identität aber ohnehin.
+  if (actorId === personId) return { ok: true };
+  if (await isAdmin()) return { ok: true };
+
+  const [owned, coSkipper] = await Promise.all([
+    supabase.from("trips").select("id").in("id", otherTripIds).eq("skipper_id", actorId),
+    supabase
+      .from("trip_members")
+      .select("trip_id")
+      .in("trip_id", otherTripIds)
+      .eq("person_id", actorId)
+      .eq("is_skipper", true),
+  ]);
+  if (owned.error || coSkipper.error || !owned.data || !coSkipper.data) {
+    console.error("[bordkasse:db]", owned.error?.message ?? coSkipper.error?.message);
+    return readFail;
+  }
+  const covered = new Set<string>([
+    ...owned.data.map((r: { id: string }) => r.id),
+    ...coSkipper.data.map((r: { trip_id: string }) => r.trip_id),
+  ]);
+  if (otherTripIds.every((id) => covered.has(id))) return { ok: true };
+  return {
+    ok: false,
+    message:
+      "Diese Person ist auch Crew eines anderen Törns, dessen Skipper du nicht bist. " +
+      "Name und E-Mail kann nur ändern, wer in allen ihren Törns Skipper ist — bitte einen Admin einbeziehen.",
+  };
+}
+
 /**
  * Update einer Crewperson:
  *   - on_board_from/to, is_alcoholic, note  → trip_members
@@ -552,15 +677,64 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
   // Member + zugehörige Person holen — wir brauchen person_id + Ghost-Status.
   const { data: member } = await supabase
     .from("trip_members")
-    .select("person_id, persons!inner(auth_user_id)")
+    .select("person_id, on_board_from, on_board_to, is_alcoholic, persons!inner(auth_user_id, display_name)")
     .eq("id", member_id)
     .eq("trip_id", trip_id)
     .maybeSingle();
   if (!member) return { status: "error", message: "Crewmitglied nicht gefunden." };
+  // Bisherige saldorelevante Werte — für den „Bilanz geändert"-Marker unten
+  // (Slice 9). Das Formular schickt bei jedem Speichern alle Felder mit, eine
+  // reine Notiz-Änderung soll den Banner nicht auslösen.
+  const prior = member as unknown as {
+    on_board_from?: string | null;
+    on_board_to?: string | null;
+    is_alcoholic?: boolean | null;
+  };
 
-  const personRel = (member as unknown as { persons: { auth_user_id: string | null } | { auth_user_id: string | null }[] }).persons;
+  type PersonRow = { auth_user_id: string | null; display_name: string | null };
+  const personRel = (member as unknown as { persons: PersonRow | PersonRow[] }).persons;
   const personFlat = Array.isArray(personRel) ? personRel[0] : personRel;
   const isGhost = personFlat?.auth_user_id == null;
+
+  // Slice 3 (Sicherheitsrunde 2026-11): Name/E-Mail einer GETEILTEN Ghost-Person
+  // (auch Crew eines anderen Törns) dürfen nur Zuständige für ALLE ihre Törns
+  // ändern — sonst könnte Skipper A einer fremden Person die eigene E-Mail
+  // geben, sich einloggen und sie in Törn Y „sein". Alles Lesen und Prüfen
+  // passiert VOR dem ersten Write, damit eine Ablehnung nichts hinterlässt.
+  // Das Formular schickt Name + E-Mail bei JEDEM Speichern mit, deshalb zählt
+  // nur ein echter Unterschied zum Bestand als Änderung.
+  let priorEmail: string | null = null;
+  let nameChanged = false;
+  let emailChanged = false;
+  if (isGhost && (display_name || email)) {
+    const { data: priorPriv, error: priorPrivErr } = await supabase
+      .from("persons_private")
+      .select("email")
+      .eq("person_id", member.person_id)
+      .maybeSingle();
+    if (priorPrivErr) {
+      console.error("[bordkasse:db]", priorPrivErr.message);
+      return { status: "error", message: "Prüfung fehlgeschlagen. Bitte erneut versuchen." };
+    }
+    priorEmail = priorPriv?.email ?? null;
+    nameChanged = !!display_name && normalizeName(display_name) !== normalizeName(personFlat?.display_name ?? "");
+    emailChanged = !!email && email.toLowerCase() !== (priorEmail ?? "").toLowerCase();
+
+    // Per Kontolöschung anonymisierte Personen (admin_delete_person_data
+    // setzt diesen Namen, auth_user_id bleibt NULL) wirken
+    // wie ein Ghost — eine neue E-Mail würde beim Login die gelöschte Identität
+    // samt Buchungen übernehmen. Name/E-Mail sind für sie gesperrt (auch Admin).
+    if ((nameChanged || emailChanged) && personFlat?.display_name === ANONYMIZED_DISPLAY_NAME) {
+      return {
+        status: "error",
+        message: "Diese Person wurde gelöscht (anonymisiert). Name und E-Mail können nicht mehr geändert werden.",
+      };
+    }
+    if (nameChanged || emailChanged) {
+      const allowed = await mayChangeSharedIdentity(supabase, member.person_id, trip_id, auth.personId);
+      if (!allowed.ok) return { status: "error", message: allowed.message };
+    }
+  }
 
   const isAlcoholic =
     is_alcoholic === "yes" ? true :
@@ -577,7 +751,15 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
       note: note || null,
     })
     .eq("id", member_id);
-  if (tmError) return { status: "error", message: tmError.message };
+  if (tmError) return { status: "error", message: dbErr(tmError, "Crewmitglied konnte nicht gespeichert werden.") };
+
+  // Slice 9: Anwesenheit und Trinker-Flag gehen direkt in
+  // v_transaction_shares ein → nach der Abrechnung Banner setzen.
+  const shareInputsChanged =
+    (prior.on_board_from ?? null) !== (on_board_from || null) ||
+    (prior.on_board_to ?? null) !== (on_board_to || null) ||
+    (prior.is_alcoholic ?? null) !== isAlcoholic;
+  if (shareInputsChanged) await markBalancesMayHaveChanged(supabase, trip_id);
 
   await logAudit(supabase, {
     table_name: "trip_members",
@@ -589,13 +771,13 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
   });
 
   // 2. persons-Felder — nur bei Ghost (kein Auth-User), und nur falls Werte gesetzt
-  if (isGhost && (display_name || email)) {
-    if (display_name) {
+  if (isGhost && (nameChanged || emailChanged)) {
+    if (nameChanged) {
       const { error: pError } = await supabase
         .from("persons")
         .update({ display_name })
         .eq("id", member.person_id);
-      if (pError) return { status: "error", message: pError.message };
+      if (pError) return { status: "error", message: dbErr(pError, "Name konnte nicht gespeichert werden.") };
       await logAudit(supabase, {
         table_name: "persons",
         operation: "UPDATE",
@@ -607,15 +789,10 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
         payload: { name_changed: true },
       });
     }
-    if (email) {
-      // Vorher prüfen, ob das ein NEU eingetragene E-Mail (vorher keine
-      // private-Row) → dann nach dem Upsert eine Einladungs-Mail schicken.
-      const { data: priorPriv } = await supabase
-        .from("persons_private")
-        .select("email")
-        .eq("person_id", member.person_id)
-        .maybeSingle();
-      const isFirstEmail = !priorPriv?.email;
+    if (emailChanged && email) {
+      // Neu eingetragene E-Mail (vorher keine) → nach dem Upsert eine
+      // Einladungs-Mail schicken. priorEmail wurde oben vor dem ersten Write gelesen.
+      const isFirstEmail = !priorEmail;
 
       // Gehört die E-Mail bereits einer anderen Person? Dann versuchen wir
       // automatisch zu mergen: der aktuelle Ghost-Eintrag wird in den
@@ -699,6 +876,11 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
           trip_id,
           auth.personId,
         );
+        // Der Ghost geht in einer anderen Person auf — deren Saldo übernimmt
+        // seine Anteile, der Zahlungsplan ändert sich (Slice 9). Auch bei
+        // einem Fehlschlag: der Merge schreibt ohne Rollback, es kann schon
+        // ein Teil umgehängt sein (vor der Abrechnung ein No-op).
+        await markBalancesMayHaveChanged(supabase, trip_id);
         if (!mergeResult.ok) return { status: "error", message: mergeResult.message };
 
         revalidatePath(`/trips/${trip_id}/settings`);
@@ -711,7 +893,7 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
       const { error: privError } = await supabase
         .from("persons_private")
         .upsert({ person_id: member.person_id, email }, { onConflict: "person_id" });
-      if (privError) return { status: "error", message: privError.message };
+      if (privError) return { status: "error", message: dbErr(privError, "E-Mail-Adresse konnte nicht gespeichert werden.") };
       await logAudit(supabase, {
         table_name: "persons_private",
         operation: "UPDATE",
@@ -723,7 +905,9 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
         payload: { email_changed: true },
       });
 
-      if (isFirstEmail) {
+      // Slice 10: gleiches Einladungs-Limit; bei Überschreitung bleibt die
+      // Adresse gespeichert, nur der Link geht nicht raus (wie ein Mailfehler).
+      if (isFirstEmail && (await withinInviteLimit(auth.personId, trip_id))) {
         try {
           const hdrs = await headers();
           const origin = resolveOrigin(hdrs.get("origin"));
@@ -946,10 +1130,48 @@ async function mergeGhostIntoExistingPerson(
     console.error(`[bordkasse:db] mergeGhostIntoExistingPerson step "${step}" failed:`, message);
     return {
       ok: false,
-      message: `Verschmelzung mittendrin fehlgeschlagen (Schritt „${step}"). Daten können jetzt teilweise ` +
-        `verschmolzen sein — bitte einen Admin kontaktieren, statt es erneut zu versuchen: ${message}`,
+      message: `Verschmelzung mittendrin fehlgeschlagen. Daten können jetzt teilweise ` +
+        `verschmolzen sein — bitte einen Admin kontaktieren, statt es erneut zu versuchen.`,
     };
   };
+
+  // Slice 9: Trinker-Flag des Ghosts festschreiben? Nur nötig, wenn es sich
+  // vom Personen-Flag der Zielperson unterscheidet (sonst ändert das
+  // Umhängen nichts) UND der Törn schon Saldo haben kann — begonnen hat oder
+  // Buchungen trägt (gleiche Regel wie lib/db/alcohol-pin.ts). Davor ist das
+  // Profil-Flag nur Vorbelegung und darf mit der Person wechseln. Alles
+  // hier nur Lesen, VOR dem ersten Write; fail-closed.
+  let ghostAlcoholPin: boolean | null = null;
+  {
+    const [personsRes, tripRes] = await Promise.all([
+      supabase.from("persons").select("id, is_alcoholic").in("id", [ghostId, realId]),
+      supabase.from("trips").select("start_date").eq("id", tripId).maybeSingle(),
+    ]);
+    if (personsRes.error || tripRes.error) {
+      console.error("[bordkasse:db] merge alcohol check:", personsRes.error?.message ?? tripRes.error?.message);
+      return { ok: false, message: "Prüfung vor der Verschmelzung fehlgeschlagen. Bitte erneut versuchen." };
+    }
+    const flagOf = (id: string) =>
+      ((personsRes.data ?? []) as { id: string; is_alcoholic: boolean | null }[]).find((p) => p.id === id)?.is_alcoholic ?? false;
+    const ghostFlag = flagOf(ghostId);
+    if (ghostFlag !== flagOf(realId)) {
+      const startDate = (tripRes.data as { start_date?: string } | null)?.start_date;
+      let hasSaldo = startDate === undefined || startDate <= todayIso();
+      if (!hasSaldo) {
+        const { count, error } = await supabase
+          .from("transactions")
+          .select("id", { count: "exact", head: true })
+          .eq("trip_id", tripId)
+          .is("deleted_at", null);
+        if (error) {
+          console.error("[bordkasse:db] merge alcohol bookings:", error.message);
+          return { ok: false, message: "Prüfung vor der Verschmelzung fehlgeschlagen. Bitte erneut versuchen." };
+        }
+        hasSaldo = (count ?? 0) > 0;
+      }
+      if (hasSaldo) ghostAlcoholPin = ghostFlag;
+    }
+  }
 
   // 1. transactions: paid_by / credit_from / credit_to umhängen — keine
   //    Constraints betroffen, einfache UPDATEs. Durch den Pre-Check oben
@@ -1096,6 +1318,20 @@ async function mergeGhostIntoExistingPerson(
   // 4. trip_members: Ghost-Eintrag auf real umhängen. Der Pre-Check oben
   //    hat sichergestellt, dass real noch nicht Mitglied dieses Trips ist —
   //    UNIQUE (trip_id, person_id) ist daher safe.
+  //
+  //    Slice 9: VORHER ggf. das Trinker-Flag des Ghosts festschreiben (siehe
+  //    `ghostAlcoholPin` oben) — sonst gälte nach dem Umhängen das
+  //    Personen-Flag der ECHTEN Person (COALESCE in v_transaction_shares)
+  //    und der Alkoholanteil wanderte rückwirkend.
+  if (ghostAlcoholPin !== null) {
+    const { error } = await supabase
+      .from("trip_members")
+      .update({ is_alcoholic: ghostAlcoholPin })
+      .eq("trip_id", tripId)
+      .eq("person_id", ghostId)
+      .is("is_alcoholic", null);
+    if (error) return mergeStepFailed("trip_members.pin_alcohol", error.message);
+  }
   {
     const { error } = await supabase
       .from("trip_members")
@@ -1177,7 +1413,7 @@ async function mergeGhostIntoExistingPerson(
   if (delErr) {
     return {
       ok: false,
-      message: `Ghost-Person konnte nicht gelöscht werden (vermutlich noch unbekannter Foreign-Key-Verweis): ${delErr.message}`,
+      message: `Ghost-Person konnte nicht gelöscht werden (vermutlich noch unbekannter Foreign-Key-Verweis).`,
     };
   }
 

@@ -6,9 +6,15 @@ import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdmin, requireAdminOrTripCreator, requireSkipperOrAdmin, requireTripOwnerOrAdmin, isAdmin } from "@/lib/auth/authz";
 import { logAudit } from "@/lib/db/audit";
+import { markBalancesMayHaveChanged } from "@/lib/db/settlement-marker";
+import { assertTripNotArchived } from "@/lib/auth/trip-state";
 import { defaultCategoriesFor } from "@/lib/categories/defaults";
 import { displayNameFromEmail } from "@/lib/utils";
 import { isSupportedCurrency } from "@/lib/rates/currencies";
+import { dbErr } from "@/lib/errors";
+import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
+import { getItemPotBalances } from "@/lib/queries/prepayment-items";
+import { getSurpluses } from "@/lib/queries/surplus";
 
 const TripSchema = z
   .object({
@@ -92,14 +98,14 @@ export async function createTrip(_prev: TripState, formData: FormData): Promise<
         .select("id")
         .single();
       if (pErr || !created) {
-        return { status: "error", message: pErr?.message ?? "Skipperperson konnte nicht angelegt werden." };
+        return { status: "error", message: dbErr(pErr, "Skipperperson konnte nicht angelegt werden.") };
       }
       skipperId = created.id;
       const { error: privErr } = await supabase
         .from("persons_private")
         .insert({ person_id: created.id, email });
       if (privErr) {
-        return { status: "error", message: privErr.message };
+        return { status: "error", message: dbErr(privErr, "E-Mail-Adresse konnte nicht gespeichert werden.") };
       }
     }
   }
@@ -139,11 +145,18 @@ export async function createTrip(_prev: TripState, formData: FormData): Promise<
   // Wenn der Admin sich selbst zum Skipper macht, ist skipperId === auth.personId.
   // Wenn der Trip für einen Freund angelegt wird, taucht der Admin nicht in
   // trip_members auf — er hat trotzdem Voll-Zugriff via ADMIN_EMAILS.
-  await supabase.from("trip_members").insert({
+  const { error: skipperMemberErr } = await supabase.from("trip_members").insert({
     trip_id: trip.id,
     person_id: skipperId,
     is_skipper: true,
   });
+  if (skipperMemberErr) {
+    // Kein halb angelegter Törn ohne Skipper-Mitgliedschaft: Törn wieder
+    // entfernen (noch ohne Buchungen; Audit-Eintrag bleibt als Spur).
+    console.error("[bordkasse:db]", skipperMemberErr.message);
+    await supabase.from("trips").delete().eq("id", trip.id);
+    return { status: "error", message: "Törn konnte nicht angelegt werden. Bitte erneut versuchen." };
+  }
 
   // Default-Kategorien anlegen (typabhängig: Segeltörn vs. Andere Reise).
   await supabase.from("trip_categories").insert(
@@ -181,6 +194,12 @@ export type DateUpdateState =
  * Hinweis: existierende Buchungen werden NICHT verschoben. Wer Buchungen
  * vor dem neuen Start-Datum hat, muss sie manuell anpassen. Anwesenheiten
  * in `trip_members.on_board_from/to` greifen weiter direkt.
+ *
+ * Slice 9 (Sicherheitsrunde 2026-11): das Törndatum ist Teil der
+ * Anteilsrechnung (`COALESCE(on_board_from, start_date) …` in
+ * `v_transaction_shares` → „An Bord"/„Zeitanteilig") — eine Änderung nach
+ * der Abrechnung setzt deshalb den „Bilanz geändert"-Marker. Archivierte
+ * Törns sind schreibgeschützt (D3), auch für das Datum.
  */
 export async function updateTripDates(
   _prev: DateUpdateState,
@@ -200,6 +219,18 @@ export async function updateTripDates(
   }
 
   const supabase = createAdminClient();
+  const archivedCheck = await assertTripNotArchived(supabase, tripId);
+  if (!archivedCheck.ok) return { status: "error", message: archivedCheck.message };
+
+  // Bisherige Daten — der Marker soll nur bei einer echten Änderung kommen.
+  // Lesefehler → im Zweifel markieren (ein überflüssiger Banner ist harmlos).
+  const { data: prior, error: priorErr } = await supabase
+    .from("trips")
+    .select("start_date, end_date")
+    .eq("id", tripId)
+    .maybeSingle();
+  if (priorErr) console.error("[bordkasse:db] updateTripDates prior:", priorErr.message);
+
   const { error } = await supabase
     .from("trips")
     .update({
@@ -211,6 +242,11 @@ export async function updateTripDates(
     console.error("[bordkasse:db]", error.message);
     return { status: "error", message: "Speichern fehlgeschlagen. Bitte erneut versuchen." };
   }
+  const datesChanged =
+    !prior ||
+    (prior as { start_date: string }).start_date !== parsed.data.start_date ||
+    (prior as { end_date: string }).end_date !== parsed.data.end_date;
+  if (datesChanged) await markBalancesMayHaveChanged(supabase, tripId);
 
   await logAudit(supabase, {
     table_name: "trips",
@@ -362,19 +398,72 @@ export async function updateTripCurrencies(
  * (Retention-Frist + Settlement-Flag + alle Schulden bezahlt). Mit
  * `force=true` überspringt der Skipper Retention + Settlement, aber
  * NICHT die Schulden-Prüfung — sonst gingen offene Zahlungen verloren.
+ *
+ * `force=true` ist unwiderruflich und darf nur der Original-Skipper bzw. ein
+ * Admin auslösen (Sicherheitsrunde 2026-11, Slice 6) und blockt zusätzlich,
+ * solange Anzahlungs-Pool oder weitere Zahlungen nicht ausgeglichen sind —
+ * `all_debts_settled` (SQL) sieht diese beiden Töpfe nicht.
  */
 export type PurgeResult =
   | { ok: true; message: string }
   | { ok: false; message: string };
 
 export async function purgeTripNow(tripId: string, force: boolean): Promise<PurgeResult> {
-  const auth = await requireSkipperOrAdmin(tripId);
-  if (!auth.ok) return { ok: false, message: auth.message };
+  // Server Actions sind per HTTP mit beliebigen Argumenten aufrufbar: nur ein
+  // echtes Boolean zählt. null/undefined/"true" würden sonst den Owner-Guard
+  // umgehen UND als NULL an purge_trip_data gehen, wo `IF NOT p_force` bei NULL
+  // die Frist-/Abrechnungsprüfung überspringt (= Force ohne Guard).
+  if (typeof force !== "boolean") return { ok: false, message: "Ungültige Anfrage." };
+  const isForce = force === true;
+
+  const auth = isForce ? await requireTripOwnerOrAdmin(tripId) : await requireSkipperOrAdmin(tripId);
+  if (!auth.ok) {
+    return {
+      ok: false,
+      message: isForce ? "Sofort löschen darf nur der ursprüngliche Skipper oder ein Admin." : auth.message,
+    };
+  }
+
+  if (isForce) {
+    // Fail-closed: kann der Stand nicht gelesen werden, wird nicht gelöscht.
+    // „Offen" = irgendeine Person mit Saldo ≠ 0 (>0,5 ct) im Pool bzw. in den
+    // weiteren Zahlungen: Soll nicht gedeckt ODER Überzahlung nicht
+    // zurückgegeben — in beiden Fällen ist Geld noch nicht abgerechnet.
+    let poolOpen: boolean;
+    let itemsOpen: boolean;
+    try {
+      const [pool, items, surpluses] = await Promise.all([
+        getPrepaymentPoolBalances(tripId),
+        getItemPotBalances(tripId),
+        getSurpluses(tripId),
+      ]);
+      // Ein in die Bordkasse übernommener Überschuss (v_surplus) ist nicht offen:
+      // ihn deckt die Schuldenprüfung in purge_trip_data ab.
+      for (const s of surpluses) {
+        if (s.item_id === null) continue;
+        items.set(s.person_id, (items.get(s.person_id) ?? 0) - s.amount);
+        items.set(s.advancer_id, (items.get(s.advancer_id) ?? 0) + s.amount);
+      }
+      const planSurplus = (id: string) =>
+        surpluses.filter((s) => s.item_id === null && s.person_id === id).reduce((sum, s) => sum + s.amount, 0);
+      poolOpen = pool.some((b) => Math.abs(b.balance - planSurplus(b.person_id)) > 0.005);
+      itemsOpen = [...items.values()].some((v) => Math.abs(v) > 0.005);
+    } catch (e) {
+      console.error("[bordkasse:purge]", e instanceof Error ? e.message : "unbekannt");
+      return { ok: false, message: "Der Zahlungsstand konnte nicht geprüft werden. Bitte erneut versuchen." };
+    }
+    if (poolOpen) {
+      return { ok: false, message: "Die Anzahlung ist noch nicht ausgeglichen. Bitte alle Beiträge der Crew erfassen und die Selbstverrechnung der vorstreckenden Person eintragen. Alternativ nach der Abrechnung und 30 Tagen normal löschen." };
+    }
+    if (itemsOpen) {
+      return { ok: false, message: "Bei den weiteren Zahlungen sind noch Beträge offen. Bitte die Zahlungen der Crew und die Überweisung an den Anbieter erfassen, bis alles ausgeglichen ist. Alternativ nach der Abrechnung und 30 Tagen normal löschen." };
+    }
+  }
 
   const supabase = createAdminClient();
   const { data, error } = await supabase.rpc("purge_trip_data", {
     p_trip_id: tripId,
-    p_force: force,
+    p_force: isForce,
   });
   if (error) {
     console.error("[bordkasse:db]", error.message);
@@ -389,7 +478,7 @@ export async function purgeTripNow(tripId: string, force: boolean): Promise<Purg
         record_id: tripId,
         trip_id: tripId,
         actor_person_id: auth.personId,
-        payload: { manual_purge: true, forced: force },
+        payload: { manual_purge: true, forced: isForce },
       });
       revalidatePath("/");
       revalidatePath(`/trips/${tripId}`);
@@ -400,9 +489,22 @@ export async function purgeTripNow(tripId: string, force: boolean): Promise<Purg
     case "already_purged":
       return { ok: false, message: "Daten dieses Törns wurden bereits gelöscht." };
     case "too_young":
-      return { ok: false, message: 'Die 30-Tage-Frist nach Törnende ist noch nicht erreicht. Mit „Sofort löschen“ überspringst du die Frist.' };
-    case "no_settlement":
-      return { ok: false, message: "Bitte zuerst die Abrechnung verschicken. Danach kann gelöscht werden." };
+    case "no_settlement": {
+      // Den Hinweis auf das vorzeitige Löschen bekommt nur, wer es auch darf
+      // (Eigentümer/Admin, Slice 6) — ein Co-Skipper sähe sonst einen Weg,
+      // der ihm verwehrt ist. Im Force-Modus kommen beide Codes nicht vor.
+      const canForce = isForce || (await requireTripOwnerOrAdmin(tripId).catch(() => ({ ok: false }))).ok;
+      const base =
+        result === "too_young"
+          ? "Die 30-Tage-Frist nach Törnende ist noch nicht erreicht."
+          : "Bitte zuerst die Abrechnung verschicken. Danach kann gelöscht werden.";
+      const hint = canForce
+        ? result === "too_young"
+          ? " Mit „Trotzdem jetzt löschen“ überspringst du die Frist."
+          : " Mit „Trotzdem jetzt löschen“ geht es auch ohne Abrechnung."
+        : " Vorzeitig löschen kann nur der ursprüngliche Skipper oder ein Admin.";
+      return { ok: false, message: base + hint };
+    }
     case "debts_open":
       return { ok: false, message: "Es gibt noch offene Schulden: Alle Bezahlt-Häkchen müssen gesetzt sein, bevor gelöscht werden kann." };
     default:

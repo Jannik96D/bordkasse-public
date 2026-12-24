@@ -19,7 +19,7 @@ Modul zur Erfassung, Planung und Nachverfolgung von Anzahlungen, die Crewmitglie
 >
 > **Eine Kartenstruktur:** Anzahlungsplan („Yachtanzahlung"/„Urlaubsanzahlung" über `tripVocab().prepayment`) und jede weitere Zahlung haben dieselbe Anatomie (`payment-card-parts.tsx`): Kopf (Icon + Titel + Betrag + Frist(en) + Badge „Streckt vor: Name" + Gesamtstatus), zwei Fortschrittsbalken „Von der Crew bezahlt" / „An Anbieter bezahlt", Hinweisblock „Noch an Anbieter zu überweisen" (mit „Überweisung an Anbieter erfassen"; beim Plan zusätzlich aufklappbar die Raten-Aufschlüsselung), Personen-/Ratenliste (beim Plan die unveränderte Matrix) und Aktionsleiste in fester Reihenfolge **Einzahlung erfassen · Crew informieren · Bearbeiten** (· Löschen bei weiteren Zahlungen). „Einzahlung erfassen" in der Leiste öffnet erst die Auswahl „Für wen?" (`RecordPickerModal`, nur Personen mit offenem Betrag) und dann den bestehenden Einzahlungs-Dialog; ein Klick auf eine Zelle/Zeile geht weiter direkt. „Plan bearbeiten"/„Crew informieren" sind aus dem Seitenkopf in die Plan-Karte gewandert.
 >
-> **Ein Mail-Gerüst** (`lib/email/payment-mail.ts`, `renderPaymentMail`): Betreff „{Was}: dein Anteil {Betrag} bis {Datum}" (ohne Datum „– Frist folgt"; Update „Geändert: …"; Erinnerung „Erinnerung: …"), vorstreckende Person „{Was}: du streckst {Betrag} vor – bis {Datum}", Ereignisse „{Was}: {Betrag} von {Name} – {Status}". Blöcke immer „Dein Anteil · Bis wann · An wen · So geht's" (vorstreckend: „Du streckst vor · Bis wann · An wen · So geht's" plus Übersicht Soll Anbieter / von der Crew bei dir / an Anbieter überwiesen / noch zu überweisen), CTA überall „Zahlungen öffnen", Anrede „Hi {Name}," und dieselbe Fußzeile. Wero-Regel unverändert (ohne Wero-ID keine Wero-Erwähnung). Pushs (`lib/notify/payloads.ts`) analog: Titel nennt die Sache + Betrag, Body die Frist.
+> **Ein Mail-Gerüst** (`lib/email/payment-mail.ts`, `renderPaymentMail`): Betreff „{Was}: dein Anteil bis {Datum}" (ohne Datum „– Frist folgt", nach verstrichener Frist „– Frist war {Datum}"; Update „Geändert: …"; Erinnerung „Erinnerung: …"), vorstreckende Person „{Was}: du streckst vor – bis {Datum}", Ereignisse „{Was}: Zahlung von {Name} – {Status}". **Zustellbarkeit (Spam-Ordner):** Betreffzeilen tragen bewusst KEINEN Geldbetrag und kein „überfällig" (Betrag + Dringlichkeit ist ein klassisches Spam-Muster, besonders bei Absenderdomains mit wenig Versandhistorie); der Betrag steht in der Fakten-Karte, „überfällig" nur im Mailtext (Regressionstest in `payment-mail-scaffold.test.ts`). Blöcke immer „Dein Anteil · Bis wann · An wen · So geht's" (vorstreckend: „Du streckst vor · Bis wann · An wen · So geht's" plus Übersicht Soll Anbieter / von der Crew bei dir / an Anbieter überwiesen / noch zu überweisen), CTA überall „Zahlungen öffnen", Anrede „Hi {Name}," und dieselbe Fußzeile. Wero-Regel unverändert (ohne Wero-ID keine Wero-Erwähnung). Pushs (`lib/notify/payloads.ts`) analog: Titel nennt die Sache + Betrag, Body die Frist.
 
 ## Problem
 
@@ -275,7 +275,7 @@ In der Matrix als gerahmte Checkbox-Boxen gerendert (vgl. Schulden-Seite), Statu
 **Berechnungs-Pfad:**
 - Anzahlungs-Soll = `prepayment_obligations.total_amount` der Person
 - Anzahlungs-Ist = `Σ transactions` der Person mit `tranche_id ≠ NULL`
-- Bordkasse-Saldo = `v_balances` (existierende View), gefiltert auf `tranche_id IS NULL` (plus Mehrbeträge aus der Anzahlung, Migration 0063)
+- Bordkasse-Saldo = `v_balances` (existierende View), gefiltert auf `tranche_id IS NULL` (plus Mehrbeträge aus der Anzahlung, Migration 0068)
 - Gesamt-Saldo = Anzahlungs-(Ist - Soll) + Bordkasse-Saldo
 
 **Wichtig:** die existierende `v_balances`-View muss erweitert werden, um den `tranche_id`-Filter zu kennen — oder es entsteht eine zweite View `v_prepayment_balances`.
@@ -366,7 +366,7 @@ Cron), „Crew informieren"/Plan-Mail, Anzahlungen-Tab und die Überzahlungs-
 Aufteilung in `recordPayment`. Die Charter-Seite (Überweisungen an den
 Anbieter) ist davon nicht berührt. Weitere Zahlungen haben nur eine Rate.
 
-### Überschuss ohne offene Rate: Verrechnung mit der Bordkasse (Migration 0063)
+### Überschuss ohne offene Rate: Verrechnung mit der Bordkasse (Migration 0068)
 
 Hat eine Person netto (bestätigte Zahlungen minus Rückzahlungen mit Rate) mehr
 als 5 ct über ihrem gesamten Anteil gezahlt, führt `v_balances_bordkasse_only`
@@ -390,7 +390,7 @@ Bilanz-Views, `simplify_debts` liefert nur noch den Rest, und „alle Schulden
 beglichen" heißt, dass nichts mehr zu überweisen ist. Ändert sich später ein
 Anteil, rechnet die App mit der geflossenen Zahlung weiter. Gesetzt wird über
 `settle_debt` (Törn-Sperre, kein Doppelklick), entfernt über die ID. Personen
-mit solchen Zahlungen bleiben Crew. Häkchen, die vor 0063 zu keiner offenen
+mit solchen Zahlungen bleiben Crew. Häkchen, die vor 0068 zu keiner offenen
 Überweisung mehr passten, haben `applies = false` und zählen nicht.
 
 ### Neue Crew: aktiv entscheiden
@@ -412,7 +412,7 @@ teilnimmt (z. B. bucht jemand den Flug selbst). Nur sie bekommen ein Soll; wer
 später dazukommt, ist nicht automatisch dabei. Wer schon gezahlt hat und
 abgewählt wird, behält eine 0-€-Zeile, damit der Betrag verrechnet wird.
 
-**Deploy:** Migration 0063 VOR dem App-Merge einspielen (sonst verspricht die
+**Deploy:** Migration 0068 VOR dem App-Merge einspielen (sonst verspricht die
 App eine Verrechnung, die noch fehlt). Vorher abgerechnete Törns auf bereits
 zurückgezahlte Mehrbeträge prüfen; die Migration markiert betroffene Törns als
 geändert.
@@ -676,9 +676,9 @@ ist der Posten-Topf je Person 0 (Gesamtbilanz = Bordkasse-Bilanz) — pgTAP
 `item_id` (VOR dem Löschen, Lehre aus 0048) und löscht dann Posten-Soll und
 Posten; der Orphan-Cleanup lässt Personen stehen, die in einem anderen Törn
 noch Posten-Empfänger sind oder dort ein Posten-Soll haben.
-`admin_delete_person_data` (und der Altpfad `delete_my_account`) löschen das
-Posten-Soll der Person. Ist die Person **Empfänger eines Postens in einem
-laufenden Törn** (`end_date >= heute`, nicht gepurged), lehnen beide mit
+`admin_delete_person_data` löscht das Posten-Soll der Person (der Altpfad
+`delete_my_account` ist seit Migration 0063 entfernt). Ist die Person **Empfänger eines Postens in einem
+laufenden Törn** (`end_date >= heute`, nicht gepurged), lehnt sie mit
 `is_active_item_payee` ab — auch ohne jede Buchung (dann greift
 `has_active_bookings` nicht). Sonst würde sie anonymisiert und aus
 `trip_members` entfernt, und spätere Crew-Gutschriften an sie fielen aus der
@@ -1037,6 +1037,8 @@ Anzahlungsplan und weitere Zahlungen zeigen dieselbe **Personenliste**: eine Zei
 - **Zeilen-Knopf:** genau eine offene Rate → deren Dialog direkt; mehrere offene → „Welche Rate?" (`RecordPickerModal`). Rate-Knopf → Dialog dieser Person + Rate. Es sind dieselben Dialoge/Actions wie zuvor (`recordPayment`, `submitSelfPayment`, Posten-Actions) — nur der Einstieg wechselt von der Matrix-Zelle zur Liste.
 - **Personenstatus** aus den Raten: die Raten kommen verrechnet an (s. „Verrechnung von Überzahlungen"); „überzahlt" heißt, dass ein Überschuss nirgends gebraucht wird; sonst `itemCellStatus` über Σ Soll / Σ gedeckelt bezahlt / Σ Meldung. „überfällig" nur, solange etwas offen ist.
 - **Laufende Selbstmeldung:** Skipper/vorstreckende Person dürfen weiter erfassen (Banner bestätigt/lehnt ab); die Crew sieht für die Rate keinen „Ich habe gezahlt"-Knopf mehr (kein Doppelmelden).
+- **Erfassen erledigt die Meldung (Bugfix Doppelzahlung):** Meldung und Erfassung sind zwei getrennte Gutschriften — wer statt „✓ Bestätigen" im Banner „Einzahlung erfassen" nutzte, ließ die Meldung stehen, und ein späteres Bestätigen buchte dasselbe Geld doppelt. Der Erfassen-Dialog (Plan: `PaymentModal` in `matrix.tsx`, weitere Zahlung: `ItemPaymentModal`) zeigt offene Meldungen der Person jetzt an (`PendingResolveField` in `payment-entries.tsx`), schlägt deren Betrag vor und hat den Haken **„Gemeldete Zahlung damit erledigt"** (Standard an). Mitgeschickt werden die beim Öffnen angezeigten IDs (`resolve_pending_ids`) — eine danach eingegangene Meldung bleibt unberührt. Server (`lib/prepayments/resolve-pending.ts`, genutzt von `recordPayment`/`recordItemPayment`): soft-löscht NACH dem Insert nur offene (`confirmed_at IS NULL`) Gutschriften derselben Person + Tranche/Posten im Törn, ohne Ablehnungs-Mail, mit Audit-Eintrag. Beim Plan zählen Meldungen auf **jeder** Rate der Person (gemeldet auf Rate 1, erfasst auf Rate 2 bzw. per Überschuss-Umbuchung — sonst wieder doppelt). Scheitert das Erledigen, meldet die Action einen Fehler; erneutes Speichern ist dank `idempotency_key` (jetzt auch im Plan-Dialog) keine Doppelbuchung und holt das Erledigen nach. ⚠️ Grill-Fund: `recordPayment` rechnet „offen" bei jedem Aufruf neu — ein Retry MIT Überschuss-Umbuchung hätte den Überschuss unter dem neuen Schlüssel `${key}:overflow` erneut gebucht. Deshalb prüft `recordPayment` vorab, ob zu `key`/`key:overflow` schon gebucht ist, und macht dann nur noch das Erledigen (keine Inserts/Mails/Audit). Wird der Dialog über „Einzahlungen" auf einer bereits gedeckten Rate geöffnet, ist der Betrag mit 0 vorbelegt. Ohne Haken bleibt die Meldung offen (echte zweite Zahlung).
+- **Einzahlung entfernen (Bugfix):** der Erfassen-Dialog listet die bestätigten Einzahlungen der Person (`PaymentEntryList`, Rückfrage inline, kein zweites Modal) mit „Entfernen" → `deletePrepaymentPayment` (Plan, Rolle wie `recordPayment`: Skipper/Admin/vorstreckende Person) bzw. `deleteItemPayment` (Rolle wie `recordItemPayment`). Nur bestätigte Crew-Gutschriften mit Tranche bzw. Posten dieses Törns; offene Meldungen laufen über „Ablehnen", Anbieter-Zahlungen über die Buchungsliste. Soft-Delete, Audit, Erinnerungs-Dedup-Log der Person geräumt, `mark_post_settlement_change`. Damit eine Überzahlung erreichbar ist, tragen bezahlte/überzahlte Zeilen bzw. Raten (`reviewable` in `person-rows.ts`) den Knopf **„Einzahlungen"** (mehrere Raten: klappt erst auf). Daten: `getPaymentEntries` (Plan) bzw. `PrepaymentItemView.paymentEntries`. Tests: `prepayment-pending-resolve.test.ts`, `prepayment-items-actions.test.ts`, `person-rows.test.ts` (mutationsgetestet).
 - **Nur eine Ansicht:** die frühere Matrix Person × Rate (und der Umschalter „Matrix-Ansicht") ist entfernt. Beide Karten teilen außerdem Kennzahlenzeile (`PaymentSummaryLine`: „x von y vollständig · n wartet · n überfällig"), Überzahlungs-Hinweis (`OverpaidNote`) und den Banner für gemeldete Einzahlungen mit Bestätigen/Ablehnen (`PendingReportsBanner`, alle in `payment-card-parts.tsx`; Kennzahlen aus `summarizeRows`). Einzige Plan-Besonderheiten: Raten in der Zeile, Aufschlüsselung der Anbieter-Überweisung nach Raten sowie Erinnerung/WhatsApp je Person (für weitere Zahlungen gibt es keine manuelle Erinnerung, nur den Cron); einzige Besonderheit weiterer Zahlungen: „Löschen".
 - **Erinnerungs-Glocke (🔔) in beiden Karten** (`ReminderBell` in `payment-card-parts.tsx`): Plan → `sendPrepaymentReminder`, weitere Zahlung → `sendItemReminder` (`lib/actions/prepayment-item-reminder.ts`, Skipper/Admin/vorstreckende Person, Archiv-Guard, nur Mail, kein Dedup-Log). Crew-Person: Mail mit Restbetrag (`item_crew_3d`-Template); vorstreckende Person: Übersicht „noch an den Anbieter zu überweisen" (`item_payee_3d`). Planung rein in `planManualItemReminder` (`lib/prepayments/item-reminders.ts`). **Ohne Frist keine Erinnerung** (Glocke deaktiviert + Action-Fehlermeldung), ebenso bei fehlender E-Mail oder wenn nichts offen ist. Liegt die Frist beim Anbieter schon in der Vergangenheit (nur manuell möglich, der Cron plant keine verstrichenen Fristen), nennen Betreff und Mail „überfällig seit {Datum}" und bitten um schnellstmögliche Überweisung statt einer auf „heute" geklemmten Crewfrist (`overdueSince` in `item-reminder-template.ts`; Frist = heute zählt noch nicht als überfällig).
 - **Statuslegende** (`StatusLegend`, einklappbar „Was bedeuten die Symbole?", Kurztexte aus `ITEM_STATUS_META`) steht EINMAL ganz unten auf der Seite (`page.tsx`, nicht in den Karten); Glocke nur in der Verwalter-Sicht, WhatsApp-Eintrag nur mit Plan.
@@ -1114,7 +1116,8 @@ wird (Pendant `rejectSelfPayment`).
 
 **DSGVO.** `purge_trip_data` (Log des Törns, vor dem Posten-Delete),
 `admin_delete_person_data` und `delete_my_account` (Log der Person) — in 0061
-per `CREATE OR REPLACE` aus 0058 erweitert, Rechte unverändert.
+per `CREATE OR REPLACE` aus 0058 erweitert, Rechte unverändert. Seit 0063 gibt
+es nur noch `admin_delete_person_data` (siehe CLAUDE.md „Self-Service-Kontolöschung“).
 
 **Zurücksetzen** (alles best effort, ein Fehler bricht die Aktion nicht ab):
 - `saveItem` löscht den Log des Postens, wenn sich die Fälligkeit, das Soll
