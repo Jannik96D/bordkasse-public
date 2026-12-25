@@ -7,6 +7,27 @@ import { RefreshCw } from "lucide-react";
 // selbst neu.
 export const UPDATE_RELOAD_MS = 3000;
 
+// Merkt sich über den Reload hinweg, dass der Wechsel noch aussteht (pro Tab).
+const PENDING_KEY = "bordkasse:update-pending";
+
+function setPending() {
+  try {
+    sessionStorage.setItem(PENDING_KEY, "1");
+  } catch {
+    // Ohne Speicher bleibt nur das bisherige Verhalten.
+  }
+}
+
+function takePending(): boolean {
+  try {
+    const pending = sessionStorage.getItem(PENDING_KEY) !== null;
+    sessionStorage.removeItem(PENDING_KEY);
+    return pending;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Registriert den Service Worker für Offline-Caching der App-Shell und
  * zeigt einen Update-Prompt, wenn eine neue SW-Version verfügbar ist.
@@ -18,6 +39,7 @@ export function ServiceWorkerRegister() {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [updating, setUpdating] = useState(false);
   const updateRequested = useRef(false);
+  const reloading = useRef(false);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -52,7 +74,9 @@ export function ServiceWorkerRegister() {
     // Install übernimmt der Worker per clients.claim() die offene Seite und
     // löst ebenfalls controllerchange aus — dann wollen wir NICHT neu laden.
     const hadController = !!navigator.serviceWorker.controller;
-    let refreshing = false;
+    // Hat diese Seite schon für das Update neu geladen und der Worker wechselt
+    // erst jetzt, wäre ein weiterer Reload unnötig und könnte Eingaben kosten.
+    const alreadyReloaded = takePending();
 
     navigator.serviceWorker
       .register("/sw.js", { scope: "/" })
@@ -83,8 +107,9 @@ export function ServiceWorkerRegister() {
     // "Aktualisieren" → SKIP_WAITING). Der hadController-Guard verhindert den
     // störenden Reload beim Erst-Install; nach einem Klick gilt er nicht.
     const onControllerChange = () => {
-      if ((!hadController && !updateRequested.current) || refreshing) return;
-      refreshing = true;
+      if (!updateRequested.current && (!hadController || alreadyReloaded)) return;
+      if (reloading.current) return;
+      reloading.current = true;
       window.location.reload();
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
@@ -98,10 +123,16 @@ export function ServiceWorkerRegister() {
   // Der Browser meldet den Wechsel nicht immer: Solange der alte Worker noch
   // eine Anfrage bearbeitet, wartet der neue weiter, und ein schon ersetzter
   // Worker reagiert gar nicht. Der Knopf bliebe dann wirkungslos. Der Reload
-  // beendet offene Anfragen der Seite, danach übernimmt der neue Worker.
+  // beendet offene Anfragen der Seite, danach kann der neue Worker übernehmen.
   useEffect(() => {
     if (!updating) return;
-    const timer = setTimeout(() => window.location.reload(), UPDATE_RELOAD_MS);
+    const timer = setTimeout(() => {
+      // Läuft der Reload schon, würde ein zweiter ihn bei langsamem Netz abbrechen.
+      if (reloading.current) return;
+      reloading.current = true;
+      setPending();
+      window.location.reload();
+    }, UPDATE_RELOAD_MS);
     return () => clearTimeout(timer);
   }, [updating]);
 

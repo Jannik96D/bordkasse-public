@@ -20,6 +20,7 @@ const reload = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
+  sessionStorage.clear();
   vi.stubEnv("NODE_ENV", "production");
   postMessage.mockClear();
   reload.mockClear();
@@ -76,6 +77,34 @@ describe("ServiceWorkerRegister", () => {
     await act(async () => button()!.click());
     await changeController();
     expect(reload).toHaveBeenCalledTimes(1);
+    // Langsames Netz: Das alte Dokument lebt weiter, der Timer darf den
+    // laufenden Reload nicht abbrechen.
+    await act(async () => void vi.advanceTimersByTime(UPDATE_RELOAD_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("lädt nach einem Reload ohne Wechsel beim späten Wechsel nicht noch einmal ungefragt", async () => {
+    sw.controller = {};
+    registration.waiting = { postMessage };
+    await render();
+    await act(async () => button()!.click());
+    await act(async () => void vi.advanceTimersByTime(UPDATE_RELOAD_MS));
+    await changeController();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // Neu geladene Seite: Der alte Worker ist noch aktiv und wechselt erst jetzt.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render();
+    await changeController();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // Beim nächsten Laden gilt wieder das normale Verhalten (Update in anderem Tab).
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render();
+    await changeController();
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("lädt ohne Klick nicht von selbst neu, solange nur der Hinweis steht", async () => {
