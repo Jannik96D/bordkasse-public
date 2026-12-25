@@ -4,7 +4,7 @@ Tool zur fairen Aufteilung gemeinsamer Kosten auf Segel-Törns mit wechselnden C
 
 Die Anwendung liegt in `webapp/` (die frühere Google-Sheets-/Apps-Script-Lösung wurde aus dem Repo entfernt und ist nur noch in der Git-Historie).
 
-- **Web-App** (`webapp/`) — Next.js + Supabase, selbst gehostet unter Coolify auf einem Hetzner-Server in Deutschland. Crew-fähig, Magic-Link-Auth, Realtime-Sync, PWA-Offline, Statistik-Tab, Audit-Log, automatische DSGVO-Löschung 30 Tage nach Törn-Ende.
+- **Web-App** (`webapp/`) — Next.js + Supabase, selbst gehostet in einem k3s-Cluster bei Hetzner. Crew-fähig, Magic-Link-Auth, Realtime-Sync, PWA-Offline, Statistik-Tab, Audit-Log, automatische DSGVO-Löschung 30 Tage nach Törn-Ende.
 
 ## Web-App auf einen Blick
 
