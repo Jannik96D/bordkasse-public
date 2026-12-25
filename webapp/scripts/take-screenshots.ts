@@ -289,22 +289,15 @@ async function main() {
     // zurück → der rote Retention-Hinweis (Skipper/Admin) würde sonst die
     // Törn-Liste dominieren. Nur fürs Marketing-Bild raus, nicht aus den Daten:
     // (1) Top-Alert-Banner, (2) roter Rahmen der betroffenen Törn-Karte,
-    // (3) „DSGVO-Frist abgelaufen: Bitte löschen"-Zeile auf der Karte.
-    document.querySelectorAll('[role="alert"]').forEach((el) => {
-      if (/DSGVO-Frist/i.test(el.textContent ?? "")) {
-        (el as HTMLElement).style.display = "none";
-      }
+    // (3) Hinweiszeile auf der Karte.
+    document.querySelectorAll<HTMLElement>("[data-retention-hint]").forEach((el) => {
+      el.style.display = "none";
     });
     document.querySelectorAll('a[href^="/trips/"]').forEach((a) => {
       const el = a as HTMLElement;
       if (el.className.includes("border-danger")) {
         el.className =
           "block rounded-md border border-rule bg-paper p-4 transition-colors hover:border-primary/40 hover:bg-navy-light/20";
-      }
-    });
-    document.querySelectorAll("p").forEach((p) => {
-      if (/DSGVO-Frist abgelaufen/i.test(p.textContent ?? "")) {
-        (p as HTMLElement).style.display = "none";
       }
     });
   });

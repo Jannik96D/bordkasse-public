@@ -124,20 +124,22 @@ export default async function Home({
 
       {overdueTrips.length > 0 && (
         <div
+          data-retention-hint
           className="mb-6 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm"
           role="alert"
         >
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden />
           <div className="flex-1">
             <p className="font-medium text-danger">
-              DSGVO-Frist abgelaufen: {overdueTrips.length} Törn
-              {overdueTrips.length === 1 ? "" : "s"} mit überfälligen Daten
+              {overdueTrips.length === 1
+                ? "Ein Törn ist noch nicht abgeschlossen"
+                : `${overdueTrips.length} Törns sind noch nicht abgeschlossen`}
             </p>
             <p className="mt-1 text-xs text-ink-soft">
               {overdueTrips.length === 1 ? "Dieser Törn ist" : "Diese Törns sind"} seit
-              über 30 Tagen vorbei, aber personenbezogene Daten sind noch nicht gelöscht.
-              Bitte Abrechnung verschicken, offene Zahlungen abhaken und im Törn-Settings
-              auf „DSGVO-Löschung“ tippen.
+              über 30 Tagen vorbei. Verschick die Abrechnung und hake alle Zahlungen ab, dann
+              löscht die App die personenbezogenen Daten in der folgenden Nacht. Sonst löscht sie
+              3 Monate nach dem Ende oder der Abrechnung, mit Mail an den Skipper vorab.
             </p>
           </div>
         </div>
@@ -292,9 +294,10 @@ function TripCard({
               <p className="mt-1 text-xs text-ink-soft">{trip.ship_name}</p>
             )}
             {flagOverdue && (
-              <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-danger">
+              <p data-retention-hint className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-danger">
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
-                DSGVO-Frist abgelaufen: Bitte löschen
+                {trip.settlement_announced ? "Noch nicht alles abgehakt" : "Abrechnung noch nicht verschickt"}
+                {trip.retention_delete_on && `, Löschung am ${formatDate(trip.retention_delete_on)}`}
               </p>
             )}
           </div>
