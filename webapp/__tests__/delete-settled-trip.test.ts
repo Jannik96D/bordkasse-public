@@ -14,7 +14,7 @@ vi.mock("@/lib/auth/authz", () => ({
   requireAdminOrTripCreator: vi.fn(),
   isAdmin: vi.fn(),
 }));
-vi.mock("@/lib/queries/prepayments", () => ({ getPrepaymentPoolBalances: vi.fn() }));
+vi.mock("@/lib/queries/prepayments", () => ({ getPrepaymentPoolBalances: vi.fn(), countPendingPayments: vi.fn() }));
 vi.mock("@/lib/queries/prepayment-items", () => ({ getItemPotBalances: vi.fn(), getItems: vi.fn() }));
 vi.mock("@/lib/queries/surplus", () => ({ getSurpluses: vi.fn() }));
 vi.mock("@/lib/db/audit", () => ({ logAudit: vi.fn() }));
@@ -22,7 +22,7 @@ vi.mock("@/lib/db/audit", () => ({ logAudit: vi.fn() }));
 import { deleteTrip } from "@/lib/actions/trips";
 import { requireTripOwnerOrAdmin } from "@/lib/auth/authz";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
+import { countPendingPayments, getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
 import { getItemPotBalances, getItems } from "@/lib/queries/prepayment-items";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { logAudit } from "@/lib/db/audit";
@@ -74,6 +74,7 @@ beforeEach(() => {
   vi.mocked(getPrepaymentPoolBalances).mockReset().mockResolvedValue([]);
   vi.mocked(getItemPotBalances).mockReset().mockResolvedValue(new Map());
   vi.mocked(getSurpluses).mockReset().mockResolvedValue([]);
+  vi.mocked(countPendingPayments).mockReset().mockResolvedValue(0);
   vi.mocked(getItems).mockReset().mockResolvedValue([]);
   vi.mocked(logAudit).mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -136,6 +137,34 @@ describe("deleteTrip bei abgerechneten Törns", () => {
     expectNothingDeleted();
   });
 
+  it("lehnt bei gemeldeter, unbestätigter Anzahlung ab, auch wenn das Soll gedeckt ist", async () => {
+    vi.mocked(getPrepaymentPoolBalances).mockResolvedValue([{ person_id: P1, soll: 100, paid: 100, balance: 0 }]);
+    vi.mocked(countPendingPayments).mockResolvedValue(1);
+    expect((await deleteTrip(TRIP, NAME)).message).toContain("bestätigen oder ablehnen");
+    expectNothingDeleted();
+  });
+
+  it("löscht nicht, wenn die Meldungen nicht lesbar sind", async () => {
+    vi.mocked(countPendingPayments).mockRejectedValue(new Error("DB weg"));
+    expect((await deleteTrip(TRIP, NAME)).ok).toBe(false);
+    expectNothingDeleted();
+  });
+
+  it("lehnt bei einer Überzahlung ab, die nicht in die Bordkasse übernommen wurde", async () => {
+    vi.mocked(getPrepaymentPoolBalances).mockResolvedValue([{ person_id: P1, soll: 100, paid: 140, balance: 40 }]);
+    expect((await deleteTrip(TRIP, NAME)).message).toContain("Anzahlung");
+    expectNothingDeleted();
+  });
+
+  it("rechnet einen Überschuss nur der Person an, die ihn eingezahlt hat", async () => {
+    vi.mocked(getPrepaymentPoolBalances).mockResolvedValue([
+      { person_id: "ben", soll: 100, paid: 140, balance: 40 },
+      { person_id: "clara", soll: 100, paid: 100, balance: 0 },
+    ]);
+    vi.mocked(getSurpluses).mockResolvedValue([{ person_id: "ben", advancer_id: P1, amount: 40, item_id: null }]);
+    expect((await deleteTrip(TRIP, NAME)).ok).toBe(true);
+  });
+
   it("lehnt bei offenen weiteren Zahlungen ab", async () => {
     vi.mocked(getItemPotBalances).mockResolvedValue(new Map([[P1, 12]]));
     expect((await deleteTrip(TRIP, NAME)).message).toContain("weiteren Zahlungen");
@@ -194,6 +223,10 @@ describe("matchesTripName", () => {
   it("ignoriert Groß-/Kleinschreibung und Leerzeichen", () => {
     expect(matchesTripName("  test  törn 2026 ", NAME)).toBe(true);
     expect(matchesTripName("Test Törn 2026".normalize("NFD"), NAME)).toBe(true);
+  });
+  it("nimmt typografische Zeichen der Handytastatur an", () => {
+    expect(matchesTripName("Anna’s „Törn“ – 2026", `Anna's "Törn" - 2026`)).toBe(true);
+    expect(matchesTripName("Annas Törn", "Anna's Törn")).toBe(false);
   });
   it("leere Eingabe passt nie", () => {
     expect(matchesTripName(" ", " ")).toBe(false);

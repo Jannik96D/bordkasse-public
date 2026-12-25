@@ -115,6 +115,9 @@ function ConfirmDialog({
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             className="mt-2 min-h-touch w-full rounded-md border border-rule bg-paper px-3 py-2 text-base text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
         </div>

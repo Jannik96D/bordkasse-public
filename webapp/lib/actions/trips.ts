@@ -13,7 +13,7 @@ import { displayNameFromEmail, todayIso } from "@/lib/utils";
 import { matchesTripName } from "@/lib/trip-name";
 import { isSupportedCurrency } from "@/lib/rates/currencies";
 import { dbErr } from "@/lib/errors";
-import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
+import { countPendingPayments, getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
 import { getItemPotBalances, getItems } from "@/lib/queries/prepayment-items";
 import { getSurpluses } from "@/lib/queries/surplus";
 
@@ -391,7 +391,9 @@ export async function updateTripCurrencies(
 }
 
 const OPEN_PAYMENTS_MSG = {
-  pool: "Die Anzahlung ist noch nicht ausgeglichen. Bitte alle Beiträge der Crew erfassen und die Selbstverrechnung der vorstreckenden Person eintragen.",
+  pool: "Die Anzahlung ist noch nicht ausgeglichen. Bitte alle Beiträge der Crew erfassen und die Selbstverrechnung der vorstreckenden Person eintragen. Ist eine Einzahlung zu hoch, bitte entfernen und passend neu erfassen.",
+  pending:
+    "Zur Anzahlung gibt es gemeldete Zahlungen, die noch offen sind. Bitte zuerst bestätigen oder ablehnen.",
   items:
     "Bei den weiteren Zahlungen sind noch Beträge offen. Bitte die Zahlungen der Crew und die Überweisung an den Anbieter erfassen, bis alles ausgeglichen ist.",
 } as const;
@@ -402,16 +404,21 @@ const OPEN_PAYMENTS_MSG = {
  *
  * „Offen" = irgendeine Person mit Saldo ≠ 0 (>0,5 ct) im Pool bzw. in den
  * weiteren Zahlungen: Soll nicht gedeckt ODER Überzahlung nicht zurückgegeben.
+ * Nicht erkannt wird eine Anbieter-Überweisung mit Rate, die jemand anderes als
+ * die vorstreckende Person bezahlt hat (steht nur in der Gesamtbilanz).
  * Lesefehler → "error", der Aufrufer darf dann nicht löschen (fail-closed).
  */
-async function findOpenTripPayments(tripId: string): Promise<"pool" | "items" | "error" | null> {
+async function findOpenTripPayments(tripId: string): Promise<keyof typeof OPEN_PAYMENTS_MSG | "error" | null> {
   try {
-    const [pool, items, surpluses, itemViews] = await Promise.all([
+    const [pool, items, surpluses, itemViews, pending] = await Promise.all([
       getPrepaymentPoolBalances(tripId),
       getItemPotBalances(tripId),
       getSurpluses(tripId),
       getItems(tripId),
+      countPendingPayments(tripId),
     ]);
+    // Der Pool kennt nur bestätigte Zahlungen.
+    if (pending > 0) return "pending";
     // Ein in die Bordkasse übernommener Überschuss (v_surplus) ist nicht offen:
     // ihn deckt die Schuldenprüfung in purge_trip_data ab.
     for (const s of surpluses) {
