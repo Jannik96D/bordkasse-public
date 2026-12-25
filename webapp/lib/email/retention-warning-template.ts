@@ -12,8 +12,9 @@ export type RetentionWarningParams = {
   settlementAnnounced: boolean;
   /** Nicht abgehakte Überweisungen aus simplify_debts. */
   debts: { from: string; to: string; amount: number }[];
-  /** Nicht als eingezahlt bestätigte Anzahlungen und weitere Zahlungen, `pending` = davon gemeldet. */
-  openPrepayments: { name: string; amount: number; pending: number }[];
+  /** Nicht als eingezahlt bestätigte Anzahlungen und weitere Zahlungen, `pending` = davon
+   *  gemeldet, `extra` = gemeldet, ohne dass dort noch etwas offen ist. */
+  openPrepayments: { name: string; amount: number; pending: number; extra: number }[];
   appUrl: string;
 };
 
@@ -22,9 +23,13 @@ export function renderRetentionWarningMail(p: RetentionWarningParams): { html: s
   const vocab = tripVocab(p.tripType);
   const tripName = cleanLine(p.tripName);
   const subject = `${tripName}: Daten werden am ${p.deleteOn} gelöscht`;
-  const reason = p.settlementAnnounced ? "Es sind noch nicht alle Zahlungen abgehakt." : "Die Abrechnung wurde noch nicht verschickt.";
-  const intro = `„${tripName}“ ist lange vorbei, aber noch nicht abgeschlossen: ${reason} Am ${p.deleteOn} löscht die App die personenbezogenen Daten automatisch, auch wenn dann noch etwas offen ist.`;
   const hasOpen = p.debts.length > 0 || p.openPrepayments.length > 0;
+  const reason = !p.settlementAnnounced
+    ? "Die Abrechnung wurde noch nicht verschickt."
+    : hasOpen
+      ? "Es sind noch nicht alle Zahlungen abgehakt."
+      : "Die Daten sind noch gespeichert.";
+  const intro = `„${tripName}“ ist lange vorbei, aber noch nicht abgeschlossen: ${reason} Am ${p.deleteOn} löscht die App die personenbezogenen Daten automatisch, auch wenn dann noch etwas offen ist.`;
   const note = hasOpen
     ? "Diese Zahlungen sind unklar, weil sie noch nicht abgehakt oder bestätigt sind. Vielleicht ist das Geld schon angekommen:"
     : "Unklare Zahlungen gibt es keine.";
@@ -41,9 +46,12 @@ export function renderRetentionWarningMail(p: RetentionWarningParams): { html: s
   if (p.openPrepayments.length > 0) {
     sections.push({
       title: "Anzahlung und weitere Zahlungen: noch nicht bestätigt",
-      lines: p.openPrepayments.map(
-        (o) => `${o.name}: ${fmtEuro(o.amount)}${o.pending > 0.005 ? ` (davon gemeldet: ${fmtEuro(Math.min(o.pending, o.amount))})` : ""}`,
-      ),
+      lines: p.openPrepayments.flatMap((o) => [
+        ...(o.amount > 0.005
+          ? [`${o.name}: ${fmtEuro(o.amount)}${o.pending > 0.005 ? ` (davon gemeldet: ${fmtEuro(o.pending)})` : ""}`]
+          : []),
+        ...(o.extra > 0.005 ? [`${o.name}: ${fmtEuro(o.extra)} zusätzlich gemeldet`] : []),
+      ]),
     });
   }
 

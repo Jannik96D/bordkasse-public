@@ -23,18 +23,22 @@ function setup(emails: Row[] = [
       { trip_id: "t1", person_id: "Ben", is_skipper: true, person: { display_name: "Ben" } },
       { trip_id: "t1", person_id: "Carl", is_skipper: false, person: { display_name: "Carl" } },
     ],
-    prepayment_obligations: [{ trip_id: "t1", person_id: "Carl", total_amount: "300" }, { trip_id: "t1", person_id: "Ben", total_amount: "0" }],
+    prepayment_obligations: [{ trip_id: "t1", person_id: "Carl", total_amount: "300" }, { trip_id: "t1", person_id: "Ben", total_amount: "0" }, { trip_id: "t1", person_id: "Anna", total_amount: "300" }],
     v_pool_credits: [{ trip_id: "t1", credit_from: "Carl", credit_to: "Anna", amount: "200", is_refund: false }],
     prepayment_item_obligations: [
       { trip_id: "t1", item_id: "i1", person_id: "Carl", amount: "80" },
       { trip_id: "t1", item_id: "i2", person_id: "Carl", amount: "40" },
+      { trip_id: "t1", item_id: "i1", person_id: "Ben", amount: "80" },
     ],
+    prepayment_plan: [{ trip_id: "t1", advancer_person_id: "Anna" }],
+    prepayment_items: [{ trip_id: "t1", id: "i1", payee_person_id: "Ben" }, { trip_id: "t1", id: "i2", payee_person_id: "Ben" }],
     v_prepayment_item_payments: [
       { trip_id: "t1", item_id: "i1", person_id: "Carl", paid_amount: "30" },
       { trip_id: "t1", item_id: "i2", person_id: "Carl", paid_amount: "60" },
     ],
     transactions: [
-      { trip_id: "t1", type: "credit", credit_from: "Carl", amount: "25", confirmed_at: null, deleted_at: null },
+      { trip_id: "t1", type: "credit", credit_from: "Carl", amount: "25", item_id: null, confirmed_at: null, deleted_at: null },
+      { trip_id: "t1", type: "credit", credit_from: "Carl", amount: "60", item_id: "i2", confirmed_at: null, deleted_at: null },
       { trip_id: "t1", type: "credit", credit_from: "Ben", amount: "77", confirmed_at: "2026-09-01", deleted_at: null },
     ],
     persons_private: emails,
@@ -61,6 +65,9 @@ describe("sendRetentionWarnings", () => {
     expect(text).toContain("Carl an Anna: 50,00 €");
     // 100 Anzahlung + 50 aus i1, die Überzahlung bei i2 zählt nicht gegen
     expect(text).toContain("Carl: 150,00 € (davon gemeldet: 25,00 €)");
+    // Meldung zu den schon bezahlten i2 zählt nicht als Meldung zur Anzahlung
+    expect(text).toContain("Carl: 60,00 € zusätzlich gemeldet");
+    // Anna und Ben strecken selbst vor: ihr eigener Anteil ist keine Zahlung
     expect(text).toContain("unklar, weil sie noch nicht abgehakt oder bestätigt sind");
     expect(text).not.toMatch(/ausgeglichen|bekommt noch|eingezahlt|Anna: [^5]|Ben:/);
     expect(text).not.toContain("77,00");
@@ -113,14 +120,14 @@ it("Template maskiert Namen und kommt ohne unklare Zahlungen aus", () => {
     settlementAnnounced: true, debts: [], openPrepayments: [], appUrl: "https://x.test",
   });
   expect(m.html).not.toMatch(/<b>A/);
-  expect(m.text).toContain("noch nicht alle Zahlungen abgehakt");
+  expect(m.text).not.toContain("noch nicht alle Zahlungen abgehakt");
   expect(m.text).toContain("Unklare Zahlungen gibt es keine");
 });
 
 it("Template maskiert auch Namen in Zahlungen, bei Reisen heißt es Urlaubskasse", () => {
   const m = renderRetentionWarningMail({
     recipientName: "A", tripName: "T", tripDates: "", tripType: "other", deleteOn: "1. Jan. 2027", settlementAnnounced: true,
-    debts: [{ from: "<i>B</i>", to: "C", amount: 1 }], openPrepayments: [{ name: "<i>D</i>", amount: 5, pending: 0 }], appUrl: "https://x.test",
+    debts: [{ from: "<i>B</i>", to: "C", amount: 1 }], openPrepayments: [{ name: "<i>D</i>", amount: 5, pending: 0, extra: 0 }], appUrl: "https://x.test",
   });
   expect(m.html).not.toContain("<i>");
   expect(m.text).toContain("Urlaubskasse: noch nicht abgehakt");

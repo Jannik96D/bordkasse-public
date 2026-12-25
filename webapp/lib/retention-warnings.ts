@@ -50,7 +50,7 @@ export async function sendRetentionWarnings(
 
 async function warnTrip(supabase: SupabaseAdmin, due: Due) {
   const id = due.trip_id;
-  const [trip, members, debtRows, pool, itemSoll, itemPaid, pendingRows] = await Promise.all([
+  const [trip, members, debtRows, pool, itemSoll, itemPaid, pendingRows, plan, items] = await Promise.all([
     supabase
       .from("trips")
       .select("name, start_date, end_date, trip_type, skipper_id, settlement_announced_at")
@@ -63,13 +63,15 @@ async function warnTrip(supabase: SupabaseAdmin, due: Due) {
     supabase.from("v_prepayment_item_payments").select("item_id, person_id, paid_amount").eq("trip_id", id),
     supabase
       .from("transactions")
-      .select("credit_from, amount")
+      .select("credit_from, amount, item_id")
       .eq("trip_id", id)
       .eq("type", "credit")
       .is("confirmed_at", null)
       .is("deleted_at", null),
+    supabase.from("prepayment_plan").select("advancer_person_id").eq("trip_id", id).maybeSingle(),
+    supabase.from("prepayment_items").select("id, payee_person_id").eq("trip_id", id),
   ]);
-  for (const r of [trip, members, debtRows, itemSoll, itemPaid, pendingRows]) {
+  for (const r of [trip, members, debtRows, itemSoll, itemPaid, pendingRows, plan, items]) {
     if (r.error) throw new Error(`Stand konnte nicht geladen werden (${r.error.code ?? "unbekannt"})`);
   }
 
@@ -91,23 +93,36 @@ async function warnTrip(supabase: SupabaseAdmin, due: Due) {
     .map((p) => ({ email: p.email as string, name: nameById.get(p.person_id) ?? "Skipper" }));
 
   const name = (personId: string | null) => (personId && nameById.get(personId)) || "Unbekannt";
-  // Je Topf rechnen: zu viel gezahlte Flüge decken keine offene Anzahlung.
-  const itemOpen = new Map((itemSoll.data ?? []).map((o) => [`${o.item_id}|${o.person_id}`, Number(o.amount)]));
-  for (const o of itemPaid.data ?? []) {
-    const key = `${o.item_id}|${o.person_id}`;
-    itemOpen.set(key, (itemOpen.get(key) ?? 0) - Number(o.paid_amount));
-  }
-  const openById = new Map<string, number>();
-  const addOpen = (personId: string, amount: number) => {
-    if (amount > 0.005) openById.set(personId, (openById.get(personId) ?? 0) + amount);
+  // Je Topf (Anzahlung bzw. eine weitere Zahlung) und Person rechnen: zu viel gezahlte
+  // Flüge decken keine offene Anzahlung. Wer vorstreckt, schuldet sich selbst nichts.
+  const PLAN = "plan";
+  const payee = new Map<string, string | null>([[PLAN, plan.data?.advancer_person_id ?? t.skipper_id]]);
+  for (const i of items.data ?? []) payee.set(i.id, i.payee_person_id);
+  const pots = new Map<string, { person: string; open: number; reported: number }>();
+  const addPot = (pot: string, person: string, open: number, reported: number) => {
+    if (payee.get(pot) === person) return;
+    const key = `${pot}|${person}`;
+    const cur = pots.get(key) ?? { person, open: 0, reported: 0 };
+    pots.set(key, { person, open: cur.open + open, reported: cur.reported + reported });
   };
-  for (const p of pool) addOpen(p.person_id, p.soll - p.paid);
-  for (const [key, amount] of itemOpen) addOpen(key.split("|")[1], amount);
-  const pendingById = new Map<string, number>();
-  for (const t of pendingRows.data ?? []) {
-    pendingById.set(t.credit_from, (pendingById.get(t.credit_from) ?? 0) + Number(t.amount));
+  for (const p of pool) addPot(PLAN, p.person_id, p.soll - p.paid, 0);
+  for (const o of itemSoll.data ?? []) addPot(o.item_id, o.person_id, Number(o.amount), 0);
+  for (const o of itemPaid.data ?? []) addPot(o.item_id, o.person_id, -Number(o.paid_amount), 0);
+  for (const r of pendingRows.data ?? []) addPot(r.item_id ?? PLAN, r.credit_from, 0, Number(r.amount));
+
+  const byPerson = new Map<string, { amount: number; pending: number; extra: number }>();
+  for (const { person, open, reported } of pots.values()) {
+    const amount = open > 0.005 ? open : 0;
+    const pending = Math.min(reported, amount);
+    if (amount === 0 && reported === 0) continue;
+    const cur = byPerson.get(person) ?? { amount: 0, pending: 0, extra: 0 };
+    byPerson.set(person, {
+      amount: cur.amount + amount,
+      pending: cur.pending + pending,
+      extra: cur.extra + reported - pending,
+    });
   }
-  const openPrepayments = [...openById].map(([p, amount]) => ({ name: name(p), amount, pending: pendingById.get(p) ?? 0 }));
+  const openPrepayments = [...byPerson].map(([p, v]) => ({ name: name(p), ...v }));
 
   type Debt = { from_name: string; to_name: string; amount: number | string };
   const debts = ((debtRows.data ?? []) as Debt[]).map((d) => ({ from: d.from_name, to: d.to_name, amount: Number(d.amount) }));
