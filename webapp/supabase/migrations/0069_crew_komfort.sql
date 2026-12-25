@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS trip_payment_details (
   -- Gürtel gegen versehentlichen Klartext.
   CONSTRAINT tpd_sealed CHECK (sealed ~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$')
 );
+-- Falls eine frühere Fassung dieser Migration schon lief (nur Testdatenbanken).
+ALTER TABLE trip_payment_details ADD COLUMN IF NOT EXISTS idle_since TIMESTAMPTZ;
 ALTER TABLE trip_payment_details ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON trip_payment_details FROM PUBLIC, anon, authenticated;
 GRANT ALL ON trip_payment_details TO service_role;
