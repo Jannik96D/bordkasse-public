@@ -1,3 +1,6 @@
+# HISTORISCH: wurde nur von Coolify genutzt. Seit dem 18.12.2026 zieht der k3s-Cluster
+# das Image direkt (NicoWde/infra-bordkasse, deploy/app/kustomization.yaml).
+#
 # Zieht das fertige App-Image aus ghcr.io, statt Next.js auf web-1 zu bauen.
 #
 # Coolify bleibt bei Build Pack „Dockerfile“ (eine Git-App lässt sich dort nicht auf

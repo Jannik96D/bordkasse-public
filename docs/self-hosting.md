@@ -1,4 +1,11 @@
-# Self-Hosting: Bordkasse auf eigenem Server (Coolify)
+# Self-Hosting: Bordkasse auf eigenem Server (Coolify, historisch)
+
+> ⚠️ **Dieses Runbook gilt seit dem 18.12.2026 nicht mehr.** Die Bordkasse läuft
+> im k3s-Cluster `hetzner-prod`. Deploy, Migrationen, Secrets, Backup und
+> Restore stehen in [`NicoWde/infra-bordkasse`](https://github.com/NicoWde/infra-bordkasse),
+> `docs/betrieb.md`. Die Schritte hier (Coolify-Redeploy, Scheduled Tasks,
+> `supabase db push`) nicht mehr ausführen. Das Dokument bleibt als
+> Hintergrund zu Schema, Kong-Regeln und früheren Fallen stehen.
 
 Runbook für den Umzug von Supabase Cloud + Vercel auf einen selbst
 gehosteten Stack.
