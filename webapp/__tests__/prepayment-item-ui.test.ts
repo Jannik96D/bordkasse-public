@@ -52,7 +52,7 @@ function item(over: Partial<ItemLike> = {}): ItemLike {
 describe("ITEM_STATUS_META", () => {
   it("jeder Status hat Symbol UND Text (nie nur Farbe)", () => {
     for (const s of ["open", "pending", "underpaid", "paid", "overpaid"] as const) {
-      expect(ITEM_STATUS_META[s].glyph.length).toBeGreaterThan(0);
+      expect(ITEM_STATUS_META[s].Icon).toBeTruthy();
       expect(ITEM_STATUS_META[s].label.length).toBeGreaterThan(0);
     }
     expect(ITEM_STATUS_META.overpaid.label).toBe("überzahlt");

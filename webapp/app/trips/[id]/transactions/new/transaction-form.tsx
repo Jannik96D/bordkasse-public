@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronDown, ChevronUp, Check } from "lucide-react";
+import { ChevronLeft, ChevronDown, ChevronUp, Check, AlertTriangle } from "lucide-react";
 import {
   createExpense,
   createCredit,
@@ -46,6 +46,7 @@ import {
   PerPersonAmounts,
   CurrencyField,
 } from "./transaction-form-parts";
+import { InlineIcon } from "@/components/inline-icon";
 
 // Öffentliche Typen bleiben über diese Datei importierbar (draft-editor, edit-page).
 export type { ExpenseInitial, CreditInitial, TrancheOption } from "./transaction-form-parts";
@@ -219,7 +220,7 @@ export function TransactionForm({
       <div className="sticky top-0 z-10 -mx-4 -mt-6 mb-4 flex items-center gap-2 border-b border-rule bg-paper/95 px-4 py-3 backdrop-blur-sm">
         <Link
           href={`/trips/${tripId}/transactions`}
-          className="flex h-10 w-10 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
+          className="-ml-3 flex h-touch w-touch shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
           aria-label="Abbrechen"
         >
           <ChevronLeft className="h-5 w-5" />
@@ -652,7 +653,7 @@ function ExpenseForm({
         </div>
         {splitType === "on_board" && dateOutsideTrip && (
           <p role="status" className="mt-2 rounded-md border border-gold/30 bg-gold-soft px-3 py-2 text-sm text-ink">
-            ⚠ „{SPLIT_LABEL.on_board}“ zählt nur Personen, die am Buchungstag dabei
+            <InlineIcon icon={AlertTriangle} />„{SPLIT_LABEL.on_board}“ zählt nur Personen, die am Buchungstag dabei
             sind — außerhalb des {vocab.trip}zeitraums ist das niemand und die
             Ausgabe würde niemandem zugeteilt. Bitte Datum oder Aufteilung anpassen.
           </p>

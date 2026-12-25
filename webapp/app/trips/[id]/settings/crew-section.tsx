@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useCallback, useEffect, useState, useTransition } from "react";
-import { Anchor, ArrowRightLeft, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Anchor, ArrowRightLeft, Pencil, Plus, Trash2, X, AlertTriangle, Check, Wine } from "lucide-react";
 import {
   inviteMember,
   removeMember,
@@ -16,6 +16,7 @@ import { tripVocab, type TripType, type TripVocab } from "@/lib/trip-vocab";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { useToast } from "@/components/toast-provider";
 import { useConfirm } from "@/components/confirm-dialog";
+import { InlineIcon } from "@/components/inline-icon";
 
 const initial: MemberState = { status: "idle" };
 const replaceInitial: PrepaymentState = { status: "idle" };
@@ -119,7 +120,7 @@ export function CrewSection({
                   <span>{m.display_name}</span>
                   {m.is_skipper && (
                     <span
-                      className="inline-flex items-center gap-1 rounded-full bg-navy-light/40 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary"
+                      className="inline-flex items-center gap-1 rounded-full bg-navy-light/40 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-primary"
                       title={m.person_id === ownerId ? `Original-${vocab.skipper}` : vocab.coSkipper}
                     >
                       <Anchor className="h-3 w-3" />
@@ -127,12 +128,13 @@ export function CrewSection({
                     </span>
                   )}
                   {m.is_alcoholic_effective && (
-                    <span className="rounded-full bg-navy-light px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary">
-                      🍷
+                    <span title="Trinkt Alkohol">
+                      <Wine className="h-4 w-4 text-ink-soft" aria-hidden="true" />
+                      <span className="sr-only">trinkt Alkohol</span>
                     </span>
                   )}
                 </p>
-                {m.email && <p className="text-xs text-ink-soft">{m.email}</p>}
+                {m.email && <p className="text-xs text-ink-soft [overflow-wrap:anywhere]">{m.email}</p>}
                 {/* An-Bordzeile NUR rendern, wenn die Anwesenheit vom
                     Default („ganzer Törn") abweicht. Bei 5 Personen, die
                     alle den ganzen Trip dabei sind, spart das 5 redundante
@@ -151,7 +153,7 @@ export function CrewSection({
                 )}
               </div>
               {canEdit && (
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="-my-1 -mr-2 flex shrink-0 items-center">
                   <button
                     type="button"
                     onClick={() => {
@@ -162,8 +164,8 @@ export function CrewSection({
                     disabled={m.person_id === ownerId}
                     className={
                       m.is_skipper
-                        ? "rounded-md p-1.5 text-primary hover:bg-paper-soft disabled:cursor-not-allowed disabled:opacity-40"
-                        : "rounded-md p-1.5 text-ink-soft hover:bg-paper-soft hover:text-primary"
+                        ? "inline-flex min-w-9 items-center justify-center rounded-md min-[360px]:min-w-touch text-primary hover:bg-paper-soft disabled:cursor-not-allowed disabled:opacity-40"
+                        : "inline-flex min-w-9 items-center justify-center rounded-md min-[360px]:min-w-touch text-ink-soft hover:bg-paper-soft hover:text-primary"
                     }
                     aria-label={
                       m.is_skipper
@@ -186,7 +188,7 @@ export function CrewSection({
                       setReplacingId(null);
                       setEditingId(editingId === m.id ? null : m.id);
                     }}
-                    className="rounded-md p-1.5 text-ink-soft hover:bg-paper-soft hover:text-primary"
+                    className="inline-flex min-w-9 items-center justify-center rounded-md min-[360px]:min-w-touch text-ink-soft hover:bg-paper-soft hover:text-primary"
                     aria-label={`${m.display_name} bearbeiten`}
                     title="Bearbeiten"
                   >
@@ -199,7 +201,7 @@ export function CrewSection({
                       setReplacingId(replacingId === m.id ? null : m.id);
                     }}
                     disabled={m.person_id === ownerId}
-                    className="rounded-md p-1.5 text-ink-soft hover:bg-paper-soft hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-w-9 items-center justify-center rounded-md min-[360px]:min-w-touch text-ink-soft hover:bg-paper-soft hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
                     aria-label={`${m.display_name} durch eine andere Person ersetzen`}
                     title={
                       m.person_id === ownerId
@@ -213,7 +215,7 @@ export function CrewSection({
                     type="button"
                     onClick={() => handleRemove(m)}
                     disabled={m.person_id === ownerId}
-                    className="rounded-md p-1.5 text-ink-soft hover:bg-paper-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-w-9 items-center justify-center rounded-md min-[360px]:min-w-touch text-ink-soft hover:bg-paper-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
                     aria-label={`${m.display_name} entfernen`}
                     title={
                       m.person_id === ownerId
@@ -442,10 +444,10 @@ function AddMemberForm({
             className="rounded-md border border-gold/30 bg-gold-soft px-3 py-2 text-sm text-ink"
             role="status"
           >
-            ⚠ {state.warning}
+            <InlineIcon icon={AlertTriangle} />{state.warning}
           </p>
         ) : (
-          <p className="text-sm text-success" role="status">✓ Hinzugefügt.</p>
+          <p className="text-sm text-success" role="status"><InlineIcon icon={Check} />Hinzugefügt.</p>
         )
       )}
 
@@ -625,7 +627,7 @@ function EditMemberForm({
         <p className="text-sm text-danger" role="alert">{state.message}</p>
       )}
       {state.status === "ok" && (
-        <p className="text-sm text-success" role="status">✓ Gespeichert.</p>
+        <p className="text-sm text-success" role="status"><InlineIcon icon={Check} />Gespeichert.</p>
       )}
 
       <button
@@ -841,7 +843,7 @@ function ReplaceMemberForm({
         <p className="text-sm text-danger" role="alert">{state.message}</p>
       )}
       {state.status === "ok" && (
-        <p className="text-sm text-success" role="status">✓ Ersetzt.</p>
+        <p className="text-sm text-success" role="status"><InlineIcon icon={Check} />Ersetzt.</p>
       )}
 
       <button

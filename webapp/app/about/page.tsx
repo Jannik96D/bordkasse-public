@@ -1,19 +1,7 @@
 import Link from "next/link";
-import {
-  Compass,
-  Anchor,
-  Sailboat,
-  Wallet,
-  History,
-  ShoppingCart,
-  Fuel,
-  Bell,
-  MessageCircle,
-  Check,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Compass, Anchor, Sailboat, Wallet, History, ShoppingCart, Fuel, Bell, MessageCircle, Check, X, type LucideIcon, Clock } from "lucide-react";
 import { AboutExplorer, type ExplorerPhase, type FeatureRole } from "./about-explorer";
+import { BackLink } from "@/components/back-link";
 
 // Inline-Icon im Fließtext — dieselben lucide-Strich-Icons wie in der App,
 // damit Symbole in der Erklärung 1:1 dem entsprechen, was die Crew im UI sieht.
@@ -528,7 +516,7 @@ const features: Feature[] = [
           Statt dass der Skipper jeden Eingang manuell abhaken muss, kann
           die Crew selbst „Ich habe gezahlt“ drücken. Die vorstreckende
           Person bekommt eine Mail und sieht die Meldung in einem Banner
-          „Meldung wartet auf Bestätigung“ sowie als gelbes ⏳-Symbol in
+          „Meldung wartet auf Bestätigung“ sowie als gelbe Uhr <TextIcon icon={Clock} /> in
           der Personenzeile. Sie bestätigt mit <TextIcon icon={Check} />, sobald das
           Geld auf ihrem Konto ist, oder lehnt mit <TextIcon icon={X} /> ab.
           Erst nach Bestätigung zählt die
@@ -705,9 +693,7 @@ export default function AboutPage() {
           Versatz der Textspalte gegenüber der Tab-Leiste darunter. */}
       <div className="max-w-3xl">
         <div className="mb-6">
-          <Link href="/" className="text-sm text-ink-soft hover:text-primary">
-            ← Übersicht
-          </Link>
+          <BackLink />
         </div>
 
         <h1 className="text-3xl font-bold text-primary">

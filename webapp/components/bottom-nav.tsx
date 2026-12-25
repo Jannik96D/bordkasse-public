@@ -89,7 +89,7 @@ export function BottomNav({
                   // min-h-touch sichert das 44px-Tap-Ziel auch auf reinen <a>
                   // (die globale CSS-Regel greift nur auf a.button) — bei
                   // py-2 + Icon + Label ohnehin schon erfüllt, hier als Garantie.
-                  "flex min-h-touch flex-col items-center justify-center gap-1 py-2 text-[11px] transition-colors",
+                  "flex min-h-touch flex-col items-center justify-center gap-1 py-2 text-[11px] max-[359px]:text-[10px] max-[359px]:tracking-tight transition-colors",
                   active ? "text-primary" : "text-ink-soft hover:text-ink",
                 )}
               >

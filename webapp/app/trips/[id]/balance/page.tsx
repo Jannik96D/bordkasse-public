@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronDown, Check } from "lucide-react";
+import { ChevronDown, Check, AlertTriangle, ChevronRight, Scale } from "lucide-react";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { getBalances, getBordkasseOnlyBalances } from "@/lib/queries/balances";
 import { getTrip } from "@/lib/queries/trips";
@@ -12,6 +12,9 @@ import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab, type TripType } from "@/lib/trip-vocab";
 import type { PrepaymentPoolBalance } from "@/lib/queries/prepayments";
 import type { BalanceRow } from "@/lib/queries/balances";
+import { InlineIcon } from "@/components/inline-icon";
+import { StatusMark } from "@/components/status-mark";
+import { ITEM_STATUS_META } from "@/lib/prepayments/item-ui";
 
 export default async function BalancePage({
   params,
@@ -37,7 +40,7 @@ export default async function BalancePage({
   if (rows.length === 0) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-10 text-center">
-        <div className="text-3xl mb-3">⚖️</div>
+        <Scale className="mx-auto mb-3 h-10 w-10 text-ink-soft" aria-hidden="true" />
         <p className="font-medium">Noch keine {vocab.crew} angelegt</p>
         <p className="mt-1 text-sm text-ink-soft">
           Lege erst {vocab.crew} + Buchungen an, dann erscheint hier die Bilanz.
@@ -188,9 +191,9 @@ function PrepaymentsSummary({
           <ChevronDown className="h-4 w-4 shrink-0 text-ink-soft transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>
 
-      <div className="mb-2 mt-3 flex items-baseline justify-end gap-2">
-        <Link className="text-xs text-primary hover:underline" href={`/trips/${tripId}/prepayments`}>
-          Details →
+      <div className="-mb-2 flex justify-end">
+        <Link className="inline-flex min-h-touch items-center gap-0.5 text-xs font-medium text-primary hover:underline" href={`/trips/${tripId}/prepayments`}>
+          Details <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>
 
@@ -324,8 +327,8 @@ function ItemsSummary({
     <section className="mb-4 rounded-lg border border-rule bg-paper p-4" aria-labelledby="items-summary-heading">
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <h2 id="items-summary-heading" className="text-sm font-semibold text-primary">Weitere Zahlungen</h2>
-        <Link className="inline-flex min-h-[44px] items-center text-xs text-primary hover:underline" href={`/trips/${tripId}/prepayments`}>
-          Details →
+        <Link className="inline-flex min-h-touch items-center gap-0.5 text-xs font-medium text-primary hover:underline" href={`/trips/${tripId}/prepayments`}>
+          Details <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>
       <ul className="divide-y divide-rule text-sm">
@@ -401,42 +404,21 @@ function ItemsSummary({
   );
 }
 
+/** Nur Kästchen, der Betrag steht daneben. */
 function StatusBadge({ status }: { status: "open" | "partial" | "paid" | "overpaid" }) {
-  if (status === "paid") {
-    return (
-      <span className="inline-flex h-5 w-5 items-center justify-center rounded border-2 border-success bg-success text-paper" aria-label="erfüllt">
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="3,8 7,12 13,4" />
-        </svg>
-      </span>
-    );
-  }
-  if (status === "overpaid") {
-    return (
-      <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded border-2 border-primary bg-primary px-1 text-[10px] font-bold text-paper" aria-label="überzahlt">
-        +
-      </span>
-    );
-  }
-  if (status === "partial") {
-    return (
-      <span className="inline-flex h-5 w-5 items-center justify-center rounded border-2 border-primary bg-paper text-xs font-bold text-primary" aria-label="teilweise bezahlt">
-        ◐
-      </span>
-    );
-  }
-  return (
-    <span className="inline-block h-5 w-5 rounded border-2 border-rule bg-paper" aria-label="offen" />
-  );
+  const key = status === "partial" ? "underpaid" : status;
+  return <StatusMark status={key} label={ITEM_STATUS_META[key].label} className="h-5 w-5" />;
 }
 
 function BordkasseTable({ rows, sum, hasPlan, tripType }: { rows: BalanceRow[]; sum: number; hasPlan: boolean; tripType: TripType }) {
   const vocab = tripVocab(tripType);
   return (
     <>
-      <h2 className="mb-2 text-sm font-semibold text-primary">
-        {hasPlan ? `${vocab.kitty} — laufende ${vocab.trip}kosten` : "Bilanz"}
-      </h2>
+      {hasPlan && (
+        <h2 className="mb-2 text-sm font-semibold text-primary">
+          {vocab.kitty} — laufende {vocab.trip}kosten
+        </h2>
+      )}
       <div className="overflow-hidden rounded-md border border-rule bg-paper">
         <table className="w-full text-sm">
           <caption className="sr-only">
@@ -453,6 +435,11 @@ function BordkasseTable({ rows, sum, hasPlan, tripType }: { rows: BalanceRow[]; 
             </tr>
           </thead>
           <tbody>
+            {rows.length === 0 && (
+              <tr className="border-t border-rule">
+                <td colSpan={4} className="px-3 py-3 text-ink-soft">Noch keine Buchungen.</td>
+              </tr>
+            )}
             {rows.map((r) => {
               const isPositive = r.balance > 0.005;
               const isNegative = r.balance < -0.005;
@@ -489,7 +476,7 @@ function BordkasseTable({ rows, sum, hasPlan, tripType }: { rows: BalanceRow[]; 
 
       {Math.abs(sum) > 0.05 && (
         <p className="mt-3 text-xs text-danger">
-          ⚠️ Saldosumme ist {formatEuro(sum)} statt 0. Das könnte ein Rundungsfehler oder Datenproblem sein.
+          <InlineIcon icon={AlertTriangle} />Saldosumme ist {formatEuro(sum)} statt 0. Das könnte ein Rundungsfehler oder Datenproblem sein.
         </p>
       )}
 

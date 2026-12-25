@@ -5,6 +5,7 @@ import { Trash2, AlertTriangle } from "lucide-react";
 import { deleteMyAccount, type DeleteAccountState } from "./actions";
 import { cleanupOnLogout } from "@/lib/offline/logout-cleanup";
 import { deleteThenCleanup } from "@/lib/offline/person-switch";
+import { DisclosureSummary } from "@/components/disclosure-summary";
 
 const initial: DeleteAccountState = { status: "idle" };
 
@@ -34,10 +35,10 @@ export function DeleteAccountBlock() {
 
   return (
     <details className="mt-12 group rounded-md border border-rule bg-paper-soft p-4">
-      <summary className="cursor-pointer text-sm font-medium text-ink-soft group-open:text-danger">
+      <DisclosureSummary className="text-sm font-medium text-ink-soft group-open:text-danger">
         <Trash2 className="inline h-4 w-4 mr-1" />
         Konto löschen
-      </summary>
+      </DisclosureSummary>
       <div className="mt-4 space-y-3 text-sm">
         <div className="flex items-start gap-2 rounded-md border border-danger/30 bg-danger/5 p-3">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />

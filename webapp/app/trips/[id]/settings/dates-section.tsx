@@ -1,10 +1,11 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, Check } from "lucide-react";
 import { updateTripDates, type DateUpdateState } from "@/lib/actions/trips";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { useTripVocab } from "@/components/trip-vocab-provider";
+import { InlineIcon } from "@/components/inline-icon";
 
 const initial: DateUpdateState = { status: "idle" };
 
@@ -47,7 +48,7 @@ export function DatesSection({
       <form action={formAction} className="space-y-3 rounded-md border border-rule bg-paper p-4">
         <input type="hidden" name="trip_id" value={tripId} />
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 min-[360px]:grid-cols-2">
           <div>
             <label htmlFor="start_date" className="block text-xs font-medium">
               Start
@@ -82,7 +83,7 @@ export function DatesSection({
           <p className="text-sm text-danger" role="alert">{state.message}</p>
         )}
         {state.status === "ok" && !dirty && (
-          <p className="text-sm text-success" role="status">✓ Gespeichert.</p>
+          <p className="text-sm text-success" role="status"><InlineIcon icon={Check} />Gespeichert.</p>
         )}
 
         <button

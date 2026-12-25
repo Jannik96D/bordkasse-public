@@ -9,7 +9,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Info, RefreshCw, Trash2 } from "lucide-react";
+import { Info, RefreshCw, Trash2, Check } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { CategorySelect } from "@/components/category-select";
 import { useToast } from "@/components/toast-provider";
@@ -28,6 +28,7 @@ import { NOUN_ITEM } from "@/lib/prepayments/payment-words";
 import type { ItemSplitType } from "@/lib/calc/prepayment-item-shares";
 import { deleteItem, saveItem } from "@/lib/actions/prepayment-items";
 import type { PrepaymentItemView } from "@/lib/queries/prepayment-items";
+import { InlineIcon } from "@/components/inline-icon";
 
 interface Member {
   id: string;
@@ -366,7 +367,7 @@ export function ItemFormModal({
               className={`mt-3 text-xs ${diff === 0 && total ? "text-success" : "text-danger"}`}
             >
               {diff === 0 && total
-                ? "✓ Die Einzelbeträge ergeben genau den Betrag."
+                ? <><InlineIcon icon={Check} />Die Einzelbeträge ergeben genau den Betrag.</>
                 : `Die Einzelbeträge weichen um ${diff > 0 ? "+" : "−"}${formatEuro(Math.abs(diff) / 100)} vom Betrag ab. Sie müssen genau aufgehen.`}
             </p>
           </fieldset>

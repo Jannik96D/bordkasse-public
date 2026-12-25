@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { X, Plus } from "lucide-react";
+import { InlineIcon } from "@/components/inline-icon";
 
 /**
  * Einmaliger Coachmark, der beim ersten Nutzen während des Törns auf das
@@ -64,7 +65,7 @@ export function OnboardingHint({
         <X className="h-4 w-4" aria-hidden="true" />
       </button>
       <p className="pr-6 text-ink">
-        Tippe hier unten auf <span className="font-semibold text-primary">➕</span>, um
+        Tippe hier unten auf <InlineIcon icon={Plus} className="mr-0 text-primary" />, um
         eure erste Ausgabe zu erfassen.
       </p>
       {/* Pfeil zum FAB (unten rechts) */}

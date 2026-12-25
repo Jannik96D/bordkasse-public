@@ -194,7 +194,7 @@ export function PendingTransactions({
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">
                     {info.isCredit && (
-                      <span className="mr-2 rounded-full bg-navy-light px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                      <span className="mr-2 rounded-full bg-navy-light px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
                         Gutschrift
                       </span>
                     )}

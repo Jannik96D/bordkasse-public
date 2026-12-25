@@ -54,10 +54,10 @@ export function TripHeader({
 
   return (
     <header className="sticky top-0 z-10 border-b border-rule bg-paper/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
-      <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
+      <div className="mx-auto flex max-w-2xl items-center gap-1 px-4 py-2.5">
         <Link
           href="/"
-          className="flex h-10 w-10 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
+          className="-ml-3 flex h-touch w-touch shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
           aria-label="Zurück zur Übersicht"
         >
           <ChevronLeft className="h-5 w-5" />
@@ -76,7 +76,7 @@ export function TripHeader({
         <Link
           href="/"
           aria-label="Bordkasse-Startseite"
-          className="hidden h-10 w-10 shrink-0 items-center justify-center sm:flex"
+          className="hidden h-touch w-touch shrink-0 items-center justify-center sm:flex"
         >
           <Image
             src="/logo.png"
@@ -89,7 +89,7 @@ export function TripHeader({
         <Link
           href={`/trips/${tripId}/settings`}
           aria-label="Einstellungen (Crew & Kategorien)"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
+          className="-mr-3 flex h-touch w-touch shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
         >
           <SettingsIcon className="h-5 w-5" />
         </Link>

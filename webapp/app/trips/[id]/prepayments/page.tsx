@@ -120,7 +120,7 @@ export default async function PrepaymentsPage({
     const myPendingByTranche: Record<string, typeof pending[number] | undefined> = {};
     for (const p of pending.filter(mine)) myPendingByTranche[p.tranche_id] = p;
     return (
-      <main className="mx-auto max-w-2xl px-4 py-6">
+      <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
         <h1 className="mb-4 text-lg font-bold text-primary">Meine Anzahlungen</h1>
         {paymentSection}
         {plan ? (
@@ -146,7 +146,7 @@ export default async function PrepaymentsPage({
   // Skipper-Sicht
   if (!plan || tranches.length === 0) {
     return (
-      <main className="mx-auto max-w-2xl px-4 py-6">
+      <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
         <h1 className="mb-4 text-lg font-bold text-primary">Anzahlungen</h1>
         {paymentSection}
         <section className="rounded-lg border border-dashed border-primary/30 bg-navy-light/30 p-6 text-center">
@@ -169,7 +169,7 @@ export default async function PrepaymentsPage({
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-4 pb-24 pt-4">
+    <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
       <h1 className="mb-4 text-lg font-bold text-primary">Anzahlungen</h1>
       {paymentSection}
 

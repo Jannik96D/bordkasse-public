@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, PartyPopper } from "lucide-react";
 import { getSimplifiedDebts } from "@/lib/queries/balances";
 import { getSettledPayments } from "@/lib/queries/settled-debts";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
@@ -44,7 +44,7 @@ export default async function DebtsPage({
   if (debts.length === 0 && settled.length === 0) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-10 text-center">
-        <div className="text-3xl mb-3">🎉</div>
+        <PartyPopper className="mx-auto mb-3 h-10 w-10 text-ink-soft" aria-hidden="true" />
         <p className="font-medium">Alles ausgeglichen</p>
         <p className="mt-1 text-sm text-ink-soft">
           Keine offenen Schulden: entweder noch nichts erfasst oder alle Salden = 0.

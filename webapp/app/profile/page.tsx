@@ -8,6 +8,7 @@ import { DeleteAccountBlock } from "./delete-account-block";
 import { DataExportBlock } from "./data-export-block";
 import { NotificationBlock } from "./notification-block";
 import { SignOutButton } from "./sign-out-button";
+import { BackLink } from "@/components/back-link";
 
 export default async function ProfilePage() {
   const person = await getCurrentPerson();
@@ -18,16 +19,14 @@ export default async function ProfilePage() {
   return (
     <main className="mx-auto w-full max-w-md px-6 py-10">
       <div className="mb-6">
-        <Link href="/" className="text-sm text-ink-soft hover:text-primary">
-          ← Übersicht
-        </Link>
+        <BackLink />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-bold text-primary">Mein Profil</h1>
         {admin && (
           <span
-            className="inline-flex items-center gap-1 rounded-full bg-navy-light px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary"
+            className="inline-flex items-center gap-1 rounded-full bg-navy-light px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-primary"
             title="Du bist Admin und darfst neue Törns anlegen."
           >
             <ShieldCheck className="h-3 w-3" />

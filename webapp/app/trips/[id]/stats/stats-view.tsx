@@ -7,7 +7,7 @@ import { CategoryFilter } from "@/components/category-filter";
 import { CategoryIcon } from "@/components/category-icon";
 import { SummaryCard } from "@/components/summary-card";
 import { useTripVocab } from "@/components/trip-vocab-provider";
-import { formatDate, formatEuro } from "@/lib/utils";
+import { formatDate, formatEuro, formatPercent } from "@/lib/utils";
 import { applyStatsFilter, listCategories, resolveSelection } from "@/lib/calc/stats-filter";
 import type { TripStatsData } from "@/lib/queries/stats";
 
@@ -195,7 +195,7 @@ export function StatsView({
                       <span className="truncate">{c.name}</span>
                       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-soft" aria-hidden />
                     </span>
-                    <span className="shrink-0 font-mono text-sm">
+                    <span className="shrink-0 text-sm tabular-nums">
                       {formatEuro(value)}
                     </span>
                   </div>
@@ -208,7 +208,7 @@ export function StatsView({
                   <div className="mt-1.5 flex justify-between text-xs text-ink-soft">
                     <span>{c.count} Buchung{c.count === 1 ? "" : "en"}</span>
                     <span>
-                      {pct.toFixed(1)} %
+                      {formatPercent(pct)}
                       {c.alcohol > 0 && (
                         <> · davon Alkohol {formatEuro(alcoholValue)}</>
                       )}
@@ -238,7 +238,7 @@ export function StatsView({
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-medium">{formatDate(d.date)}</span>
-                  <span className="shrink-0 font-mono text-sm">
+                  <span className="shrink-0 text-sm tabular-nums">
                     {formatEuro(value)}
                   </span>
                 </div>

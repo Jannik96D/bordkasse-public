@@ -3,6 +3,8 @@
 import { useActionState } from "react";
 import { updateProfile, type ProfileState } from "./actions";
 import { InfoTooltip } from "@/components/info-tooltip";
+import { Check } from "lucide-react";
+import { InlineIcon } from "@/components/inline-icon";
 
 const initial: ProfileState = { status: "idle" };
 
@@ -77,7 +79,7 @@ export function ProfileForm({
       )}
       {state.status === "ok" && (
         <p className="text-sm text-success" role="status">
-          ✓ Gespeichert.
+          <InlineIcon icon={Check} />Gespeichert.
         </p>
       )}
 

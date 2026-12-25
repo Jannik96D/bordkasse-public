@@ -38,7 +38,7 @@ export function CategoryFilter({
   const allOn = categories.every((c) => selected.has(c.key));
   const noneOn = selectedCount === 0;
   const linkBtn =
-    "min-h-touch rounded-md px-2 text-xs font-medium text-primary underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline";
+    "min-h-touch min-w-touch rounded-md px-2 text-xs font-medium text-primary underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline";
 
   return (
     <section aria-labelledby="stats-filter-heading" className="mt-4">
@@ -105,13 +105,13 @@ export function CategoryFilter({
         >
           <span
             aria-hidden="true"
-            className={`relative h-6 w-10 shrink-0 rounded-full border border-rule transition-colors ${
-              excludeAlcohol ? "bg-primary" : "bg-paper-soft"
+            className={`relative h-6 w-10 shrink-0 rounded-full border transition-colors ${
+              excludeAlcohol ? "border-primary bg-primary" : "border-ink-soft bg-paper"
             }`}
           >
             <span
-              className={`absolute top-0.5 h-5 w-5 rounded-full bg-paper shadow transition-all ${
-                excludeAlcohol ? "left-[18px]" : "left-0.5"
+              className={`absolute top-[3px] h-4 w-4 rounded-full transition-all ${
+                excludeAlcohol ? "left-[19px] bg-paper" : "left-[3px] bg-ink-soft"
               }`}
             />
           </span>

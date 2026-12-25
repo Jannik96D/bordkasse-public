@@ -42,7 +42,7 @@
 // Nachname) werden nie mehr gecacht (weder Dokument noch RSC); der Bump
 // verwirft bereits gecachte Kopien auf geteilten Geräten.
 // v21: Überzahlungen verrechnen, Teilnehmer je Zahlung.
-const CACHE_VERSION = "bordkasse-v22";
+const CACHE_VERSION = "bordkasse-v23";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGES_CACHE = `${CACHE_VERSION}-pages`;
 const RSC_CACHE = `${CACHE_VERSION}-rsc`;

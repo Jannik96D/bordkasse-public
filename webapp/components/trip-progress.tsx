@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { CheckCircle2, ChevronDown, Circle, Clock, Compass, Loader2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, Circle, Clock, Compass, Loader2, ChevronRight } from "lucide-react";
 import type { ItemStatus, ProgressItem, TripProgress as TripProgressData } from "@/lib/calc/trip-progress";
 import { setChecklistCollapsed, setDepositSettled } from "@/lib/actions/trip-checklist";
 import { InfoTooltip } from "@/components/info-tooltip";
@@ -72,11 +72,14 @@ export function TripProgress({
         <Compass className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <h2 className="font-semibold text-ink">
-            {vocab.trip === "Reise" ? "Deine Reise" : "Dein Törn"} im Überblick
+            {vocab.trip === "Reise" ? "Deine Reise" : "Dein Törn"} im{" "}
+            <span className="whitespace-nowrap">
+              Überblick
             <InfoTooltip
               label="Wie funktioniert diese Übersicht?"
               text="Die Haken setzen sich automatisch, sobald ein Schritt in der App erledigt ist — nichts wird manuell abgehakt. Offene Schritte führen dich per Klick zur passenden Seite."
             />
+            </span>
           </h2>
           <p className="text-xs text-ink-soft">
             {progress.doneCount} von {progress.totalCount} erledigt
@@ -241,7 +244,7 @@ function ProgressRow({ tripId, item }: { tripId: string; item: ProgressItem }) {
         >
           {statusIcon(item.status)}
           {label}
-          <span aria-hidden="true">→</span>
+          <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
         </Link>
       </li>
     );

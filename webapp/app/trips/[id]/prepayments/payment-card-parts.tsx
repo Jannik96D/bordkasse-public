@@ -19,7 +19,7 @@
 import { useId, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, Bell, Check, CheckCircle2, MessageCircle, Pencil, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Bell, Check, CheckCircle2, MessageCircle, Pencil, RefreshCw, X, Circle, Clock } from "lucide-react";
 import { useToast } from "@/components/toast-provider";
 import { Modal } from "@/components/modal";
 import { formatEuro } from "@/lib/utils";
@@ -32,6 +32,9 @@ import {
   LABEL_PROVIDER_OPEN,
   PAYMENT_STATUS,
 } from "@/lib/prepayments/payment-words";
+import { InlineIcon } from "@/components/inline-icon";
+import { DisclosureSummary } from "@/components/disclosure-summary";
+import { StatusMark } from "@/components/status-mark";
 
 // ── Kopf ──────────────────────────────────────────────────────────────────
 
@@ -88,7 +91,7 @@ export function PaymentCardHeader({
         ) : warn ? (
           <AlertTriangle className="h-4 w-4" aria-hidden="true" />
         ) : (
-          <span aria-hidden="true">○</span>
+          <Circle className="h-4 w-4" aria-hidden="true" />
         )}
         {ITEM_OVERALL_LABEL[overall]}
       </p>
@@ -155,7 +158,7 @@ export function ProviderOpenBlock({
     due.kind === "overdue"
       ? "text-danger"
       : due.kind === "soon"
-        ? "text-amber-700"
+        ? "text-gold-dark"
         : due.kind === "done"
           ? "text-success"
           : "text-ink-soft";
@@ -171,7 +174,7 @@ export function ProviderOpenBlock({
             </span>
           ) : (
             <>
-              <span aria-hidden="true">{due.kind === "overdue" ? "⏰ " : due.kind === "soon" ? "⚠ " : "○ "}</span>
+              <InlineIcon icon={due.kind === "overdue" ? AlertTriangle : due.kind === "soon" ? Clock : Circle} />
               <strong className="tabular-nums">{formatEuro(open)}</strong> · {due.text}
             </>
           )}
@@ -332,7 +335,7 @@ export function PaymentSummaryLine({ summary, pendingCount, tooltip }: { summary
   return (
     <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-soft">
       <span><strong className="text-ink">{summary.fullyPaid}</strong> von {summary.withSoll} vollständig</span>
-      {pendingCount > 0 && <span className="text-amber-700">{pendingCount} wartet auf Bestätigung</span>}
+      {pendingCount > 0 && <span className="text-gold-dark">{pendingCount} wartet auf Bestätigung</span>}
       {summary.overdue > 0 && <span className="text-danger">{summary.overdue} überfällig</span>}
       {tooltip}
     </p>
@@ -452,7 +455,7 @@ export function PendingReportsBanner({
       className="mt-3 rounded-md border border-rule border-l-4 border-l-primary bg-paper p-3"
     >
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">
-        <span aria-hidden="true">⏳</span> {entries.length} {entries.length === 1 ? "Meldung wartet" : "Meldungen warten"} auf Bestätigung
+        <InlineIcon icon={Clock} />{entries.length} {entries.length === 1 ? "Meldung wartet" : "Meldungen warten"} auf Bestätigung
       </p>
       <ul className="space-y-1.5">
         {entries.map((p) => (
@@ -523,19 +526,14 @@ export function ReminderBell({
 export function StatusLegend({ bell = false, whatsapp = false }: { bell?: boolean; whatsapp?: boolean }) {
   const states = ["open", "pending", "underpaid", "paid", "overpaid"] as const;
   return (
-    <details className="mt-3 rounded-md border border-rule bg-paper-soft px-3 py-2 text-sm">
-      <summary className="inline-flex min-h-[44px] cursor-pointer items-center text-ink-soft">Was bedeuten die Symbole?</summary>
+    <details className="mt-3 rounded-md border border-rule bg-paper-soft px-3 py-1 text-sm">
+      <DisclosureSummary className="text-ink-soft">Was bedeuten die Symbole?</DisclosureSummary>
       <ul className="mb-1 grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2">
         {states.map((st) => {
           const m = ITEM_STATUS_META[st];
           return (
             <li key={st} className="flex items-center gap-2">
-              <span
-                className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold leading-none ${m.box.replace("text-base", "")}`}
-                aria-hidden="true"
-              >
-                {m.glyph}
-              </span>
+              <StatusMark status={st} className="h-5 w-5 border" />
               {m.label}
             </li>
           );

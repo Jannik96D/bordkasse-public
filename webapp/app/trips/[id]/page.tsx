@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Euro, ScaleIcon, Users, Plus, Coins } from "lucide-react";
+import { Euro, ScaleIcon, Users, Plus, Coins, ChevronRight } from "lucide-react";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
 import { getPlan } from "@/lib/queries/prepayments";
 import { countMyTransactions } from "@/lib/queries/transactions";
@@ -118,9 +118,9 @@ export default async function TripDashboard({
           </div>
           <Link
             href={`/trips/${id}/settings`}
-            className="text-sm font-medium text-primary hover:underline"
+            className="-my-2 inline-flex min-h-touch items-center gap-0.5 text-sm font-medium text-primary hover:underline"
           >
-            verwalten →
+            verwalten <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
       </section>

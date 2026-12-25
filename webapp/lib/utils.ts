@@ -126,3 +126,8 @@ export function displayNameFromEmail(email: string | null | undefined): string {
   if (!email) return "";
   return email.split("@")[0]?.trim() ?? "";
 }
+
+/** 37.6 → „37,6 %" */
+export function formatPercent(n: number): string {
+  return `${n.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
+}
