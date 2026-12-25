@@ -345,7 +345,7 @@ function ItemsSummary({
                   <span className="truncate">{it.label}</span>
                 </span>
                 <span className="inline-flex items-center gap-2 text-xs text-ink-soft">
-                  <StatusBadge status={badge} />
+                  <StatusBadge status={badge} decorative />
                   {ITEM_OVERALL_LABEL[overall]}
                 </span>
               </div>
@@ -379,7 +379,7 @@ function ItemsSummary({
                   {p.name}
                   {overpaidPersonIds.has(p.person_id) && (
                     <span className="ml-2 inline-flex items-center gap-1 text-xs font-normal text-danger">
-                      <StatusBadge status="overpaid" /> überzahlt
+                      <StatusBadge status="overpaid" decorative /> überzahlt
                     </span>
                   )}
                 </th>
@@ -404,10 +404,10 @@ function ItemsSummary({
   );
 }
 
-/** Nur Kästchen, der Betrag steht daneben. */
-function StatusBadge({ status }: { status: "open" | "partial" | "paid" | "overpaid" }) {
+/** Kästchen mit vorlesbarem Status. `decorative`, wenn der Status schon als Text daneben steht. */
+function StatusBadge({ status, decorative = false }: { status: "open" | "partial" | "paid" | "overpaid"; decorative?: boolean }) {
   const key = status === "partial" ? "underpaid" : status;
-  return <StatusMark status={key} label={ITEM_STATUS_META[key].label} className="h-5 w-5" />;
+  return <StatusMark status={key} label={decorative ? undefined : ITEM_STATUS_META[key].label} className="h-5 w-5" />;
 }
 
 function BordkasseTable({ rows, sum, hasPlan, tripType }: { rows: BalanceRow[]; sum: number; hasPlan: boolean; tripType: TripType }) {

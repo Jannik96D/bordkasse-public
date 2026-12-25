@@ -239,7 +239,7 @@ Bestehende „Neue Gutschrift"-Maske bekommt ein zusätzliches Dropdown **„Anz
 
 Crewmitglied sieht in seiner Trip-Sicht (CrewSelfView) den eigenen Tranchen-Status + Button **„Ich habe gezahlt"**:
 - Klick → erzeugt eine reguläre Gutschrift mit `confirmed_at = NULL` (= pending). Der Empfänger ist der **Vorstrecker** des Trips, nicht zwingend der Skipper.
-- Vorstrecker bekommt Mail (`payment-pending-template.ts`) + Hinweis in der Matrix (Symbol ⏳, Pending-Banner mit ✓/✗-Buttons). Der Banner-Eintrag zeigt nur „X hat Y € für N. Anzahlung gemeldet" + Datum — die Buchungs-Beschreibung wird bewusst nicht gerendert (redundant zur Zeile darüber).
+- Vorstrecker bekommt Mail (`payment-pending-template.ts`) + Hinweis in der Matrix (Uhr-Icon, Pending-Banner mit ✓/✗-Buttons). Der Banner-Eintrag zeigt nur „X hat Y € für N. Anzahlung gemeldet" + Datum — die Buchungs-Beschreibung wird bewusst nicht gerendert (redundant zur Zeile darüber).
 - Vorstrecker bestätigt mit ✓ → `confirmed_at = now()`, Eintrag zählt ab sofort in `v_prepayment_payments`
 - Bei Ablehnung mit ✗ → Soft-Delete via `deleted_at`. Crewmitglied bekommt eine Notice-Mail mit Hinweis „sprich mit dem Vorstrecker, falls das ein Versehen war" (kein freier Antwort-Text, um Streit zu vermeiden — Klärung per WhatsApp)
 
@@ -247,15 +247,16 @@ Crewmitglied sieht in seiner Trip-Sicht (CrewSelfView) den eigenen Tranchen-Stat
 
 ## Statussymbole
 
-In der Matrix als gerahmte Checkbox-Boxen gerendert (vgl. Schulden-Seite), Status-Glyphe als `aria-hidden`-Span darin:
+Kästchen mit Strich-Icon (`components/status-mark.tsx`, Zuordnung `ITEM_STATUS_META`), daneben immer der Status als Text:
 
-| Glyphe | Bedeutung | Bedingung |
-|--------|-----------|-----------|
-| ○ (leere Box) | Offen | keine Zahlung erfasst |
-| ◐ | Teilweise | 0 < Σ Zahlungen < Soll |
-| ✓ (grüner Haken) | Bezahlt | Σ Zahlungen ≥ Soll |
-| ⏰ + roter Rahmen | Überfällig | `due_date < heute` UND Status ∈ {offen, teilweise} |
-| ⏳ + gelber Rahmen | Gemeldet, unbestätigt | Selbstmeldung mit `confirmed_at = NULL` |
+| Icon | Bedeutung | Bedingung |
+|------|-----------|-----------|
+| Kreis | Offen | keine Zahlung erfasst |
+| halber Kreis | Teilweise | 0 < Σ Zahlungen < Soll |
+| Haken, grün | Bezahlt | Σ Zahlungen ≥ Soll |
+| Kreis oder halber Kreis, rot | Überfällig | `due_date < heute` und Status offen oder teilweise |
+| Uhr, gold | Gemeldet, unbestätigt | Selbstmeldung mit `confirmed_at = NULL` |
+| Plus, rot | Überzahlt | Σ Zahlungen > Soll |
 
 ## Bilanz-Ansicht (drei Blöcke)
 
@@ -1000,8 +1001,8 @@ erfassen", Pending-Banner mit ✓/✗, je Person eine Zeile. Der Posten ist
 Anbieter exakt bezahlt).
 
 **Statussymbole** (`ITEM_STATUS_META`, immer Symbol UND Text, Symbol
-`aria-hidden`): ○ offen · ⏳ gemeldet, wartet auf Bestätigung · ◐ teilweise
-bezahlt · ✓ bezahlt · + überzahlt. Die Zeilen sind 44-px-Buttons (nur bei
+`aria-hidden`): offen, gemeldet (wartet auf Bestätigung),
+teilweise bezahlt, bezahlt, überzahlt. Die Zeilen sind 44-px-Buttons (nur bei
 Soll > 0 und Schreibrecht) mit vollem Kontext-`aria-label` („Ben, Flüge:
 teilweise bezahlt, 40,00 € von 100,00 € bezahlt, 60,00 € offen. Zahlung
 erfassen").

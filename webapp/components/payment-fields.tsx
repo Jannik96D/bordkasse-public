@@ -24,7 +24,8 @@ export function PaymentFields({
   useEffect(() => {
     if (failedField) document.getElementById(`pay-${failedField}`)?.focus();
   }, [state, failedField]);
-  const errorText = message && <p id="pay-error" className="mt-1 text-sm text-danger" role="alert">{message}</p>;
+  // Mit Feld wird die Meldung beim Fokus vorgelesen (aria-describedby), sonst als alert.
+  const errorText = message && <p id="pay-error" className="mt-1 text-sm text-danger" role={errorField ? undefined : "alert"}>{message}</p>;
   const field = (name: keyof OwnDetails, label: string, hint: string | null, extra: React.ComponentProps<"input">) => (
     <div>
       <label htmlFor={`pay-${name}`} className="block font-medium">

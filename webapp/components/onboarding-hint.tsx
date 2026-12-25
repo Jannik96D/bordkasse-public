@@ -65,7 +65,7 @@ export function OnboardingHint({
         <X className="h-4 w-4" aria-hidden="true" />
       </button>
       <p className="pr-6 text-ink">
-        Tippe hier unten auf <InlineIcon icon={Plus} className="mr-0 text-primary" />, um
+        Tippe hier unten auf <InlineIcon icon={Plus} className="mr-0 text-primary" /><span className="sr-only">„Neue Buchung“</span>, um
         eure erste Ausgabe zu erfassen.
       </p>
       {/* Pfeil zum FAB (unten rechts) */}

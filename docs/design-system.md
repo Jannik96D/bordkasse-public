@@ -184,7 +184,7 @@ Dann z.B.:
 ## Icons, Felder, Aufklapper (Web-App)
 
 - **Nur Strich-Icons aus `lucide-react`.** Keine Emoji und keine Zeichen wie ⏳ ◐ ✓ ⚠ als Symbol: Jedes Gerät zeichnet sie anders, und Emoji sind bunt. `__tests__/no-emoji-icons.test.ts` prüft das. Ausnahme: Texte, die jemand per WhatsApp verschickt.
-- **Icon im Satz:** `components/inline-icon.tsx`. **Zahlungsstatus:** `components/status-mark.tsx`, immer mit Text daneben (offen = Kreis, gemeldet = Uhr, teilweise = halber Kreis, bezahlt = Haken, überzahlt = Plus).
+- **Icon im Satz:** `components/inline-icon.tsx`. **Zahlungsstatus:** `components/status-mark.tsx`, mit Text daneben oder, wenn dort nur ein Betrag steht, mit `label` (offen = Kreis, gemeldet = Uhr, teilweise = halber Kreis, bezahlt = Haken, überzahlt = Plus).
 - **Wartet oder bald fällig** ist Gold (`gold`, `gold-dark`, `gold-soft`), überfällig ist Rot. Keine Farben außerhalb der Palette.
 - **Auswahlfelder** bekommen ihren Pfeil aus `globals.css`. **Aufklapper** nutzen `components/disclosure-summary.tsx`.
 - **Info-Icon:** letztes Wort und Tooltip in `whitespace-nowrap`, sonst rutscht das Icon allein in die nächste Zeile.
