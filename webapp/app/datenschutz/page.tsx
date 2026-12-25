@@ -35,7 +35,7 @@ export default function DatenschutzPage() {
           <h2 className="text-base font-semibold">2. Welche Daten werden verarbeitet?</h2>
           <ul className="ml-5 list-disc">
             <li>
-              <strong>E-Mail-Adresse</strong>: für Login per Magic-Link und Crew-Einladungen.
+              <strong>E-Mail-Adresse</strong>: für die Anmeldung per Login-Link und für Crew-Einladungen.
               Nur sichtbar für dich selbst und den Skipper deiner Crews.
             </li>
             <li>
@@ -54,6 +54,13 @@ export default function DatenschutzPage() {
             <li>
               <strong>Törndaten</strong>: Crew, Anwesenheitstage, Buchungen, Beträge,
               Aufteilungen, geteilt nur mit den Crewmitgliedern dieses Törns.
+            </li>
+            <li>
+              <strong>Zahlungsdaten (freiwillig)</strong>: IBAN mit Kontoinhaber und
+              PayPal.Me-Name, wenn du sie im Profil hinterlegst. Sie sehen nur Personen,
+              die dir nach einer Abrechnung Geld schulden, in der App und in der
+              Abrechnungs- oder Erinnerungsmail. Du kannst sie jederzeit löschen, mit
+              deinem Konto werden sie ebenfalls gelöscht.
             </li>
             <li>
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion

@@ -29,7 +29,7 @@ vi.mock("@/lib/auth/origin", () => ({
   resolveOrigin: vi.fn(() => "https://bordkasse.dieter.ms"),
   appOrigin: vi.fn(() => "https://bordkasse.dieter.ms"),
 }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMagicLink: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/auth/invite", () => ({ sendInvitationMail: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/notify/web-push", () => ({ sendPushToPersons: vi.fn(async () => undefined) }));
 vi.mock("@/lib/notify/recipients", () => ({ pushRecipients: vi.fn(() => []) }));
@@ -293,7 +293,7 @@ describe("deleteTransaction — archivierter Törn (D3)", () => {
     });
     mockedAdminClient.mockReturnValue(supabase as never);
     const res = await deleteTransaction(TX_ID, TRIP_ID);
-    expect(res).toEqual({ ok: false, wasKaution: false });
+    expect(res).toEqual({ ok: false, message: ARCHIVED_TRIP_MSG });
   });
 
   it("erlaubt das Löschen weiterhin an einem NICHT archivierten Törn (Positivfall)", async () => {

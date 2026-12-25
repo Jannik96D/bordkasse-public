@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { Euro, Users } from "lucide-react";
-import { listTransactions } from "@/lib/queries/transactions";
+import { listDeletedTransactions, listTransactions } from "@/lib/queries/transactions";
+import { getPlan } from "@/lib/queries/prepayments";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { tripVocab } from "@/lib/trip-vocab";
 import { FabAddTransaction } from "@/components/bottom-nav";
 import { TransactionsList } from "./transactions-list";
+import { DeletedTransactions } from "./deleted-transactions";
 import { PendingTransactions } from "./pending-transactions";
 
 export default async function TransactionsListPage({
@@ -19,17 +21,32 @@ export default async function TransactionsListPage({
   const { id } = await params;
   const sp = await searchParams;
   const initialQuery = typeof sp.q === "string" ? sp.q : "";
-  const [txs, members, person, admin, trip] = await Promise.all([
+  const [txs, deleted, members, person, admin, trip, plan] = await Promise.all([
     listTransactions(id),
+    listDeletedTransactions(id),
     getTripMembers(id),
     getCurrentPerson(),
     isAdmin(),
     getTrip(id),
+    getPlan(id),
   ]);
   const vocab = tripVocab(trip?.trip_type);
   // canEdit-Check pro Row: Skipper / Co-Skipper / Admin / Ersteller.
   const myMember = members.find((m) => m.person_id === person?.id);
   const isMyTripSkipper = !!myMember?.is_skipper;
+  // Wiederherstellen darf, wer löschen darf; eine Überweisung mit Rate nur, wer
+  // Raten zuordnen darf. Der Server prüft dasselbe (restoreTransaction).
+  const isLead = isMyTripSkipper || admin;
+  const isAdvancer = !!plan && !!person && (plan.advancer_person_id ?? trip?.skipper_id) === person.id;
+  const deletedRows =
+    trip?.archived || trip?.retention_purged_at
+      ? []
+      : deleted.map((r) => ({
+          ...r,
+          can_restore:
+            isLead ||
+            (r.type === "expense" && !!person && r.created_by_id === person.id && (!r.has_tranche || isAdvancer)),
+        }));
   // Ohne Crew lässt sich keine sinnvolle Buchung anlegen (kein „Bezahlt von",
   // keine Aufteilung). FAB + CTA daher nur mit Crew zeigen — sonst landet man
   // in einem Formular ohne wählbare Personen (Sackgasse).
@@ -77,6 +94,8 @@ export default async function TransactionsListPage({
           initialQuery={initialQuery}
         />
       )}
+
+      <DeletedTransactions tripId={id} rows={deletedRows} />
 
       {hasMembers && <FabAddTransaction tripId={id} />}
     </main>

@@ -269,10 +269,14 @@ const features: Feature[] = [
         </p>
         <p className="mt-2">
           Sobald ein Häkchen gesetzt wird, gehen automatisch
-          Bestätigungs-Mails an die zahlende und die empfangende Person. Wenn ein Admin
-          stellvertretend abhakt, bekommen Skipper und die vorstreckende Person
-          zusätzlich eine Info-Mail, damit niemand übersieht, dass
-          jemand anderes in diesem Törnkontext geklickt hat.
+          Bestätigungs-Mails an die zahlende und die empfangende Person. Hakt
+          jemand anderes für die beiden ab, steht der Name dabei.
+        </p>
+        <p className="mt-2">
+          Im Profil kannst du IBAN oder PayPal hinterlegen. Wer dir Geld
+          schuldet, sieht dann hier und in der Abrechnungsmail, wohin die
+          Überweisung geht, samt QR-Code für die Banking-App. Ist eine Woche
+          nach der Abrechnung noch etwas offen, erinnert die App einmal daran.
         </p>
       </>
     ),

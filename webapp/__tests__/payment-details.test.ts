@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/auth/get-current-person", () => ({ getCurrentPerson: vi.fn() }));
+
+import { savePaymentDetails } from "@/app/profile/payment-actions";
+import { getCurrentPerson } from "@/lib/auth/get-current-person";
+import { renderSettlementMail } from "@/lib/email/settlement-template";
+import { buildDebtPayment } from "@/lib/email/payment-options";
+import {
+  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, paymentReference, paypalUrl,
+} from "@/lib/payments/details";
+import { getPaymentDetails } from "@/lib/payments/store";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { createFakeSupabase } from "./helpers/fake-supabase";
+
+const IBAN = "DE89370400440532013000"; // offizielles Beispiel
+const ME = "aaaaaaaa-0000-4000-8000-000000000001";
+const details = { accountHolder: "Anna Müller", iban: IBAN, paypalHandle: "annaM" };
+
+describe("IBAN", () => {
+  it.each([IBAN, "AT611904300234573201", "GB82WEST12345698765432"])("gültig: %s", (v) => expect(isValidIban(v)).toBe(true));
+  it.each([
+    "DE89370400440532013001", // Prüfsumme
+    "DE98370400440532013000", // Zahlendreher
+    "DE8937040044053201300", // zu kurz
+    "", "DE", "89370400440532013000DE",
+  ])("ungültig: %s", (v) => expect(isValidIban(v)).toBe(false));
+  it("normalisiert und formatiert", () => {
+    expect(normalizeIban(" de89 3704 0044 0532 0130 00 ")).toBe(IBAN);
+    expect(formatIban(IBAN)).toBe("DE89 3704 0044 0532 0130 00");
+    expect(normalizeIban("  ")).toBeNull();
+  });
+});
+
+describe("PayPal", () => {
+  it.each(["annaM", "@annaM", "paypal.me/annaM", "https://www.paypal.me/annaM/", "https://paypal.com/paypalme/annaM"])(
+    "%s → annaM", (v) => expect(normalizePaypal(v)).toBe("annaM"));
+  it.each(["https://evil.example/annaM", "anna@example.test", "a/b", "javascript:alert(1)", "paypal.me/a?x=1"])(
+    "lehnt %s ab", (v) => expect(normalizePaypal(v)).toBeUndefined());
+  it("leer ist erlaubt", () => expect(normalizePaypal(" ")).toBeNull());
+  it("Link trägt den Betrag", () => expect(paypalUrl("annaM", 12.5)).toBe("https://paypal.me/annaM/12.50EUR"));
+});
+
+describe("GiroCode", () => {
+  it("entspricht EPC069-12", () => {
+    expect(epcPayload(details, 1234.5, "Ostsee, Ben")!.split("\n")).toEqual([
+      "BCD", "002", "1", "SCT", "", "Anna Müller", IBAN, "EUR1234.50", "", "", "Ostsee, Ben",
+    ]);
+  });
+  it("ein Zeilenumbruch im Törnnamen schiebt kein Feld ein", () => {
+    const ref = paymentReference("Ostsee\nEUR9999.00", "Ben\r\nX");
+    expect(epcPayload(details, 10, ref)!.split("\n")).toHaveLength(11);
+    expect(epcPayload({ ...details, accountHolder: "A\nB" }, 10, "x\ny")!.split("\n")).toHaveLength(11);
+  });
+  it("kürzt den Törnnamen, nie die zahlende Person", () => {
+    const ref = paymentReference("x".repeat(300), "Ben");
+    expect(ref.length).toBeLessThanOrEqual(140);
+    expect(ref.endsWith(", Ben")).toBe(true);
+  });
+  it("ohne IBAN, ohne Kontoinhaber oder bei 0 € kein Code", () => {
+    expect(epcPayload({ ...details, iban: null }, 10, "x")).toBeNull();
+    expect(epcPayload({ ...details, accountHolder: null }, 10, "x")).toBeNull();
+    expect(epcPayload(details, 0, "x")).toBeNull();
+  });
+});
+
+describe("savePaymentDetails", () => {
+  const form = (o: Record<string, string>) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(o)) fd.set(k, v);
+    return fd;
+  };
+  const setup = (rows: Record<string, unknown>[] = []) => {
+    const f = createFakeSupabase({ person_payment_details: rows });
+    vi.mocked(createAdminClient).mockReturnValue(f.client as never);
+    return f;
+  };
+  beforeEach(() => {
+    vi.mocked(getCurrentPerson).mockReset().mockResolvedValue({ id: ME } as never);
+  });
+
+  it("speichert für die angemeldete Person, eine mitgeschickte person_id zählt nicht", async () => {
+    const f = setup();
+    const res = await savePaymentDetails({ status: "idle" }, form({ iban: "de89 3704 0044 0532 0130 00", account_holder: "Anna  Müller", paypal: "@annaM", person_id: "fremd" }));
+    expect(res).toEqual({ status: "ok", cleared: false });
+    expect(f.rows("person_payment_details")).toMatchObject([{ person_id: ME, iban: IBAN, account_holder: "Anna Müller", paypal_handle: "annaM" }]);
+  });
+  it.each([
+    [{ iban: "DE00", account_holder: "Anna" }, "iban"],
+    [{ iban: IBAN, account_holder: "" }, "account_holder"],
+    [{ paypal: "https://evil.example/x" }, "paypal"],
+  ])("lehnt %o ab und schreibt nichts", async (input, field) => {
+    const f = setup();
+    expect(await savePaymentDetails({ status: "idle" }, form(input as never))).toMatchObject({ status: "error", field });
+    expect(f.writes).toEqual([]);
+  });
+  it("leere Felder löschen nur den eigenen Eintrag", async () => {
+    const f = setup([{ person_id: ME, iban: IBAN }, { person_id: "other", iban: IBAN }]);
+    expect(await savePaymentDetails({ status: "idle" }, form({}))).toEqual({ status: "ok", cleared: true });
+    expect(f.rows("person_payment_details").map((r) => r.person_id)).toEqual(["other"]);
+  });
+  it("ohne Anmeldung kein Schreibzugriff", async () => {
+    vi.mocked(getCurrentPerson).mockResolvedValue(null);
+    const f = setup();
+    expect((await savePaymentDetails({ status: "idle" }, form({ paypal: "x" }))).status).toBe("error");
+    expect(f.writes).toEqual([]);
+  });
+});
+
+describe("Zahlungsdaten in der Abrechnungsmail", () => {
+  const mail = async (direction: "owes" | "receives") => {
+    const { payment, attachments } = await buildDebtPayment(details, { amount: 50, tripName: "<b>Ostsee</b>", payerName: "Ben", cid: "giro-0" });
+    const r = renderSettlementMail({
+      recipientName: "Ben", tripName: "Ostsee", tripDates: "x", balance: -50, appUrl: "https://a.test", skipperName: "S", tripType: "sailing",
+      debts: [{ counterparty_name: "Anna", amount: 50, direction, payment }],
+    });
+    return { ...r, attachments };
+  };
+  it("zeigt der zahlenden Person IBAN, PayPal und QR, alles escaped", async () => {
+    const m = await mail("owes");
+    expect(m.html).toContain("DE89 3704 0044 0532 0130 00");
+    expect(m.html).toContain("https://paypal.me/annaM/50.00EUR");
+    expect(m.html).toContain(`cid:${m.attachments[0].cid}`);
+    expect(m.attachments[0].content.subarray(1, 4).toString()).toBe("PNG");
+    expect(m.html).not.toContain("<b>Ostsee</b>");
+    expect(m.text).toContain("IBAN: DE89");
+  });
+  it("zeigt sie der empfangenden Person nicht", async () => {
+    const m = await mail("receives");
+    expect(m.html + m.text).not.toContain("DE89");
+  });
+});
+
+it("getPaymentDetails: ein Lesefehler liefert eine leere Map statt zu werfen", async () => {
+  const f = createFakeSupabase({ person_payment_details: [{ person_id: ME, iban: IBAN }] });
+  f.failOn({ table: "person_payment_details", action: "select" });
+  expect((await getPaymentDetails(f.client as never, [ME])).size).toBe(0);
+});

@@ -1,15 +1,21 @@
+import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { getSimplifiedDebts } from "@/lib/queries/balances";
 import { getSettledPayments } from "@/lib/queries/settled-debts";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
-import { formatEuro } from "@/lib/utils";
+import { formatAmount, formatEuro } from "@/lib/utils";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { formatIban, paymentReference, paypalUrl } from "@/lib/payments/details";
+import { giroCodePng } from "@/lib/payments/qr";
+import { getPaymentDetails } from "@/lib/payments/store";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { DebtCheckbox } from "./debt-checkbox";
+import { PaymentInfo, type PaymentInfoData } from "./payment-info";
 
 export default async function DebtsPage({
   params,
@@ -33,7 +39,8 @@ export default async function DebtsPage({
 
   const nameById = new Map(members.map((m) => [m.person_id, m.display_name]));
   const name = (personId: string) => nameById.get(personId) ?? (vocab.member === "Crewmitglied" ? "Ehemaliges Crewmitglied" : "Nicht mehr dabei");
-  const mayToggle = (from: string, to: string) => admin || person?.id === from || person?.id === to;
+  const isParty = (from: string, to: string) => person?.id === from || person?.id === to;
+  const mayToggle = (from: string, to: string) => canAnnounce || isParty(from, to);
 
   if (debts.length === 0 && settled.length === 0) {
     return (
@@ -49,6 +56,32 @@ export default async function DebtsPage({
 
   const surplusIncluded = (await getSurpluses(id)).length > 0;
   const total = debts.reduce((a, d) => a + d.amount, 0);
+
+  // Zahlungsdaten nur für die EIGENEN offenen Überweisungen und erst nach der
+  // Abrechnung (vorher ändern sich die Beträge noch). `debts` kommt über RLS,
+  // wer nicht zur Crew gehört, hat hier keine.
+  const myDebts = settlementAnnounced && person ? debts.filter((d) => d.from_person_id === person.id) : [];
+  const iReceive = settlementAnnounced && !!person && debts.some((d) => d.to_person_id === person.id);
+  const paymentDetails =
+    person && (myDebts.length > 0 || iReceive)
+      ? await getPaymentDetails(createAdminClient(), [...myDebts.map((d) => d.to_person_id), ...(iReceive ? [person.id] : [])])
+      : new Map<string, never>();
+  const paymentInfo = new Map<string, PaymentInfoData>();
+  for (const d of myDebts) {
+    const details = paymentDetails.get(d.to_person_id);
+    if (!details) continue;
+    const reference = paymentReference(trip?.name ?? vocab.kitty, d.from_name);
+    const png = await giroCodePng(details, d.amount, reference);
+    paymentInfo.set(d.to_person_id, {
+      accountHolder: details.accountHolder,
+      iban: details.iban,
+      ibanFormatted: details.iban ? formatIban(details.iban) : null,
+      amount: formatAmount(d.amount),
+      reference,
+      paypalUrl: details.paypalHandle ? paypalUrl(details.paypalHandle, d.amount) : null,
+      qr: png ? `data:image/png;base64,${png.toString("base64")}` : null,
+    });
+  }
 
   return (
     <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
@@ -90,12 +123,23 @@ export default async function DebtsPage({
         )}
       </header>
 
+      {iReceive && person && !paymentDetails.has(person.id) && (
+        <p className="mb-4 rounded-md bg-paper-soft p-3 text-sm text-ink-soft">
+          Du bekommst noch Geld.{" "}
+          <Link href="/profile#zahlungsdaten" className="font-medium text-primary underline underline-offset-2">
+            Hinterlege IBAN oder PayPal
+          </Link>
+          , dann sehen die Zahlenden hier, wohin sie überweisen.
+        </p>
+      )}
+
       <ul className="space-y-2" aria-label="Offene Überweisungen">
         {debts.map((d) => (
           <li
             key={`${d.from_person_id}-${d.to_person_id}-${d.amount}`}
-            className="flex items-center gap-3 rounded-md border border-rule bg-paper p-3"
+            className="rounded-md border border-rule bg-paper p-3"
           >
+            <div className="flex items-center gap-3">
             <DebtCheckbox
               tripId={id}
               fromPersonId={d.from_person_id}
@@ -103,6 +147,10 @@ export default async function DebtsPage({
               amount={d.amount}
               initialSettled={false}
               canToggle={settlementAnnounced && mayToggle(d.from_person_id, d.to_person_id)}
+              lockedReason={settlementAnnounced ? undefined : "Abhaken geht, sobald die Abrechnung verschickt ist."}
+              onBehalf={!isParty(d.from_person_id, d.to_person_id)}
+              fromName={d.from_name}
+              toName={d.to_name}
             />
             <div className="flex flex-1 items-center gap-2">
               <span className="font-medium">{d.from_name}</span>
@@ -110,6 +158,10 @@ export default async function DebtsPage({
               <span className="font-medium">{d.to_name}</span>
             </div>
             <span className="font-semibold tabular-nums text-primary">{formatEuro(d.amount)}</span>
+            </div>
+            {d.from_person_id === person?.id && paymentInfo.has(d.to_person_id) && (
+              <PaymentInfo toName={d.to_name} data={paymentInfo.get(d.to_person_id)!} />
+            )}
           </li>
         ))}
       </ul>
@@ -130,6 +182,9 @@ export default async function DebtsPage({
                   settlementId={p.id}
                   initialSettled
                   canToggle={mayToggle(p.from_person_id, p.to_person_id)}
+                  onBehalf={!isParty(p.from_person_id, p.to_person_id)}
+                  fromName={name(p.from_person_id)}
+                  toName={name(p.to_person_id)}
                 />
                 <div className="flex flex-1 items-center gap-2">
                   <span className="font-medium line-through">{name(p.from_person_id)}</span>

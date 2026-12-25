@@ -7,7 +7,9 @@ import { requireMember, requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { logAudit } from "@/lib/db/audit";
 import { getBalances, getBordkasseOnlyBalances, getSimplifiedDebts } from "@/lib/queries/balances";
 import { splitMailBalances } from "@/lib/calc/settlement-balances";
-import { sendMails, type MailMessage } from "@/lib/email/send";
+import { sendMails, type MailAttachment, type MailMessage } from "@/lib/email/send";
+import { buildDebtPayment } from "@/lib/email/payment-options";
+import { getPaymentDetails } from "@/lib/payments/store";
 import { renderSettlementMail, type DebtItem } from "@/lib/email/settlement-template";
 import { sendPushToPersons } from "@/lib/notify/web-push";
 import { pushRecipients } from "@/lib/notify/recipients";
@@ -279,6 +281,9 @@ export async function announceSettlement(tripId: string): Promise<Result> {
   // Antworten gehen an die auslösende Skipper-Person (sonst den Original-Skipper).
   const replyTo = await resolveReplyTo(supabase, tripId, person.id);
 
+  // IBAN/PayPal nur an die Person, die an die jeweilige Person zahlt.
+  const paymentDetails = await getPaymentDetails(supabase, debts.map((d) => d.to_person_id));
+
   let skipped = 0;
 
   // Erst alle personalisierten Mails aufbauen (rein in-memory), dann in EINEM
@@ -295,9 +300,14 @@ export async function announceSettlement(tripId: string): Promise<Result> {
 
     // Zahlungsanweisungen aus dem Schulden-Plan
     const myDebts: DebtItem[] = [];
+    const attachments: MailAttachment[] = [];
     for (const d of debts) {
       if (d.from_person_id === m.person_id) {
-        myDebts.push({ counterparty_name: d.to_name, amount: d.amount, direction: "owes" });
+        const { payment, attachments: qr } = await buildDebtPayment(paymentDetails.get(d.to_person_id), {
+          amount: d.amount, tripName: trip.name, payerName: displayName(m), cid: `giro-${myDebts.length}`,
+        });
+        attachments.push(...qr);
+        myDebts.push({ counterparty_name: d.to_name, amount: d.amount, direction: "owes", payment });
       } else if (d.to_person_id === m.person_id) {
         myDebts.push({ counterparty_name: d.from_name, amount: d.amount, direction: "receives" });
       }
@@ -314,7 +324,7 @@ export async function announceSettlement(tripId: string): Promise<Result> {
       skipperName,
       tripType,
     });
-    jobs.push({ personId: m.person_id, message: { to: email, subject, html, text, replyTo } });
+    jobs.push({ personId: m.person_id, message: { to: email, subject, html, text, replyTo, ...(attachments.length > 0 ? { attachments } : {}) } });
   }
 
   const results = await sendMails(jobs.map((j) => j.message), SETTLEMENT_MAIL_TIMEOUTS);
@@ -585,6 +595,9 @@ export async function resendSettlement(tripId: string): Promise<Result> {
   // Antworten gehen an die auslösende Skipper-Person (sonst den Original-Skipper).
   const replyTo = await resolveReplyTo(supabase, tripId, person.id);
 
+  // IBAN/PayPal nur an die Person, die an die jeweilige Person zahlt.
+  const paymentDetails = await getPaymentDetails(supabase, debts.map((d) => d.to_person_id));
+
   let skipped = 0;
 
   // Wie announce (Fund E-1): personalisierte Mails sammeln, dann in EINEM
@@ -599,9 +612,14 @@ export async function resendSettlement(tripId: string): Promise<Result> {
     const mailBalance = mailBalances.get(m.person_id);
 
     const myDebts: DebtItem[] = [];
+    const attachments: MailAttachment[] = [];
     for (const d of debts) {
       if (d.from_person_id === m.person_id) {
-        myDebts.push({ counterparty_name: d.to_name, amount: d.amount, direction: "owes" });
+        const { payment, attachments: qr } = await buildDebtPayment(paymentDetails.get(d.to_person_id), {
+          amount: d.amount, tripName: trip.name, payerName: displayName(m), cid: `giro-${myDebts.length}`,
+        });
+        attachments.push(...qr);
+        myDebts.push({ counterparty_name: d.to_name, amount: d.amount, direction: "owes", payment });
       } else if (d.to_person_id === m.person_id) {
         myDebts.push({ counterparty_name: d.from_name, amount: d.amount, direction: "receives" });
       }
@@ -623,7 +641,7 @@ export async function resendSettlement(tripId: string): Promise<Result> {
       changeSummary,
       tripType,
     });
-    jobs.push({ personId: m.person_id, message: { to: email, subject, html, text, replyTo } });
+    jobs.push({ personId: m.person_id, message: { to: email, subject, html, text, replyTo, ...(attachments.length > 0 ? { attachments } : {}) } });
   }
 
   const results = await sendMails(jobs.map((j) => j.message), SETTLEMENT_MAIL_TIMEOUTS);

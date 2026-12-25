@@ -7,6 +7,10 @@
 // analog zum Purge-Cron, der `purged`/`failed` getrennt zurückgibt.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/settlement-reminders", () => ({
+  runDebtReminders: vi.fn(async () => ({ processed: 0, sent: 0, skipped: 0, failed: 0, errors: [] })),
+}));
 vi.mock("@/lib/auth/cron-auth", () => ({
   verifyCronAuth: vi.fn().mockReturnValue({ ok: true }),
 }));

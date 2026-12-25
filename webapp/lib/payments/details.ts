@@ -1,0 +1,81 @@
+/**
+ * Zahlungsdaten einer Person (Tabelle person_payment_details, 0069): Prüfung,
+ * Anzeige und die Texte für Überweisung und QR-Code. Rein, ohne DB/Browser.
+ */
+
+export interface PaymentDetails {
+  accountHolder: string | null;
+  /** Ohne Leerzeichen, Großbuchstaben. */
+  iban: string | null;
+  paypalHandle: string | null;
+}
+
+/** Leerzeichen raus, groß. Leer → null. */
+export function normalizeIban(raw: string): string | null {
+  const v = raw.replace(/[\s\u00a0-]/g, "").toUpperCase();
+  return v || null;
+}
+
+/** Aufbau und Prüfsumme (ISO 13616, mod 97) — fängt Tippfehler und Zahlendreher. */
+export function isValidIban(iban: string): boolean {
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
+  if (iban.startsWith("DE") && iban.length !== 22) return false;
+  let rest = 0;
+  for (const ch of iban.slice(4) + iban.slice(0, 4)) {
+    const digits = ch >= "A" ? String(ch.charCodeAt(0) - 55) : ch;
+    for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
+  }
+  return rest === 1;
+}
+
+/** „DE89 3704 0044 0532 0130 00" */
+export function formatIban(iban: string): string {
+  return iban.replace(/(.{4})(?=.)/g, "$1 ");
+}
+
+/**
+ * Nimmt „annaA", „@annaA" oder einen PayPal.Me-Link. undefined = ungültig,
+ * null = leer. Gespeichert wird nur der Name, nie eine fremde URL.
+ */
+export function normalizePaypal(raw: string): string | null | undefined {
+  const v = raw.trim();
+  if (!v) return null;
+  const m = /^(?:(?:https?:\/\/)?(?:www\.)?(?:paypal\.me|paypal\.com\/paypalme)\/|@)?([A-Za-z0-9]{1,20})\/?$/i.exec(v);
+  return m ? m[1] : undefined;
+}
+
+export function paypalUrl(handle: string, amount: number): string {
+  return `https://paypal.me/${encodeURIComponent(handle)}/${amount.toFixed(2)}EUR`;
+}
+
+/** Zeilenumbrüche würden im QR-Code ein weiteres Feld beginnen. */
+const oneLine = (s: string, max: number) =>
+  // eslint-disable-next-line no-control-regex
+  [...s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim()].slice(0, max).join("").trim();
+
+/** Verwendungszweck: Törn und zahlende Person, damit die Zahlung zuordenbar ist. */
+export function paymentReference(tripName: string, payerName: string): string {
+  return oneLine(`${oneLine(tripName, 90)}, ${oneLine(payerName, 40)}`, 140);
+}
+
+/**
+ * Inhalt eines GiroCodes (EPC069-12, Version 002, SCT). null, wenn IBAN oder
+ * Kontoinhaber fehlt oder der Betrag außerhalb des erlaubten Bereichs liegt.
+ */
+export function epcPayload(details: PaymentDetails, amount: number, reference: string): string | null {
+  if (!details.iban || !details.accountHolder) return null;
+  if (!(amount >= 0.01 && amount <= 999_999_999.99)) return null;
+  return [
+    "BCD",
+    "002",
+    "1", // UTF-8
+    "SCT",
+    "", // BIC: ab Version 002 im EWR nicht nötig
+    oneLine(details.accountHolder, 70),
+    details.iban,
+    `EUR${amount.toFixed(2)}`,
+    "", // Zweck-Code
+    "", // strukturierte Referenz
+    oneLine(reference, 140),
+  ].join("\n");
+}

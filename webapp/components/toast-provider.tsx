@@ -31,9 +31,13 @@ type Toast = {
   id: string;
   message: string;
   variant: ToastVariant;
+  action?: ToastAction;
 };
 
-type ShowOptions = { variant?: ToastVariant; durationMs?: number };
+/** Knopf im Toast (z. B. „Rückgängig“). Der Toast bleibt damit länger stehen. */
+export type ToastAction = { label: string; onClick: () => void };
+
+type ShowOptions = { variant?: ToastVariant; action?: ToastAction };
 
 type ToastContextValue = {
   show: (message: string, opts?: ShowOptions) => void;
@@ -42,6 +46,7 @@ type ToastContextValue = {
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const DEFAULT_DURATION = 4000;
+const ACTION_DURATION = 8000;
 
 const VARIANT_STYLE: Record<
   ToastVariant,
@@ -63,7 +68,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const show = useCallback((message: string, opts?: ShowOptions) => {
     const id = `t${(counter.current += 1)}`;
-    const toast: Toast = { id, message, variant: opts?.variant ?? "info" };
+    const toast: Toast = { id, message, variant: opts?.variant ?? "info", action: opts?.action };
     setToasts((prev) => [...prev, toast]);
   }, []);
 
@@ -92,9 +97,9 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
 
   useEffect(() => {
     if (paused) return;
-    const timer = setTimeout(() => onDismiss(toast.id), DEFAULT_DURATION);
+    const timer = setTimeout(() => onDismiss(toast.id), toast.action ? ACTION_DURATION : DEFAULT_DURATION);
     return () => clearTimeout(timer);
-  }, [paused, toast.id, onDismiss]);
+  }, [paused, toast.id, toast.action, onDismiss]);
 
   return (
     <div
@@ -109,6 +114,18 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
     >
       <Icon className={cn("h-5 w-5 shrink-0", style.iconColor)} aria-hidden />
       <span className="min-w-0 flex-1 font-medium">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action?.onClick();
+            onDismiss(toast.id);
+          }}
+          className="min-h-touch shrink-0 rounded-md px-2 font-semibold text-primary underline underline-offset-2 hover:bg-paper-soft"
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}

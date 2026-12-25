@@ -1,0 +1,79 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getCurrentPerson } from "@/lib/auth/get-current-person";
+import { isValidIban, normalizeIban, normalizePaypal } from "@/lib/payments/details";
+
+export type PaymentDetailsState =
+  | { status: "idle" }
+  | { status: "ok"; cleared: boolean }
+  | { status: "error"; message: string; field?: "iban" | "account_holder" | "paypal" };
+
+/** Eigene Zahlungsdaten speichern. Immer nur für die angemeldete Person. */
+export async function savePaymentDetails(
+  _prev: PaymentDetailsState,
+  formData: FormData,
+): Promise<PaymentDetailsState> {
+  const person = await getCurrentPerson();
+  if (!person) return { status: "error", message: "Bitte melde dich neu an." };
+
+  const text = (key: string) => {
+    const v = formData.get(key);
+    return typeof v === "string" ? v.trim() : "";
+  };
+  const iban = normalizeIban(text("iban"));
+  const holder = text("account_holder").replace(/\s+/g, " ");
+  const paypal = normalizePaypal(text("paypal"));
+
+  if (iban && !isValidIban(iban)) {
+    return { status: "error", field: "iban", message: "Diese IBAN stimmt nicht. Bitte prüfe sie auf Tippfehler." };
+  }
+  if (iban && holder.length < 2) {
+    return { status: "error", field: "account_holder", message: "Bitte trage ein, auf wen das Konto läuft." };
+  }
+  if (holder.length > 70) {
+    return { status: "error", field: "account_holder", message: "Der Name darf höchstens 70 Zeichen haben." };
+  }
+  if (paypal === undefined) {
+    return {
+      status: "error",
+      field: "paypal",
+      message: "Das ist kein PayPal.Me-Name. Er besteht nur aus Buchstaben und Ziffern, z. B. paypal.me/annamueller.",
+    };
+  }
+
+  const supabase = createAdminClient();
+  const failed: PaymentDetailsState = {
+    status: "error",
+    message: "Zahlungsdaten konnten nicht gespeichert werden. Bitte erneut versuchen.",
+  };
+
+  if (!iban && !paypal) {
+    const { error } = await supabase.from("person_payment_details").delete().eq("person_id", person.id);
+    if (error) {
+      console.error("[bordkasse:db] payment details delete:", error.code ?? "unbekannt");
+      return failed;
+    }
+    revalidatePath("/profile");
+    return { status: "ok", cleared: true };
+  }
+
+  const { error } = await supabase.from("person_payment_details").upsert(
+    {
+      person_id: person.id,
+      iban,
+      account_holder: iban ? holder : null,
+      paypal_handle: paypal,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "person_id" },
+  );
+  if (error) {
+    // Nur der Code: die Postgres-Meldung kann die IBAN enthalten.
+    console.error("[bordkasse:db] payment details upsert:", error.code ?? "unbekannt");
+    return failed;
+  }
+  revalidatePath("/profile");
+  return { status: "ok", cleared: false };
+}

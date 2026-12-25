@@ -2,8 +2,10 @@
 
 import { useOptimistic, useTransition } from "react";
 import { toggleDebtSettled } from "@/lib/actions/settled-debts";
+import { useConfirm } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast-provider";
 import { useTripVocab } from "@/components/trip-vocab-provider";
+import { formatEuro } from "@/lib/utils";
 
 /**
  * "Erledigt"-Häkchen pro Schuldenzeile. Persistiert trip-übergreifend in
@@ -23,6 +25,10 @@ export function DebtCheckbox({
   initialSettled,
   canToggle,
   settlementId,
+  onBehalf = false,
+  fromName,
+  toName,
+  lockedReason,
 }: {
   tripId: string;
   fromPersonId: string;
@@ -32,20 +38,41 @@ export function DebtCheckbox({
   canToggle: boolean;
   /** Nur bei bereits abgehakten Zahlungen. */
   settlementId?: string;
+  /** Leitung hakt für zwei andere ab → vorher nachfragen. */
+  onBehalf?: boolean;
+  fromName: string;
+  toName: string;
+  /** Warum gerade niemand abhaken kann. */
+  lockedReason?: string;
 }) {
   const [optimisticSettled, setOptimisticSettled] = useOptimistic(initialSettled);
   const [pending, startTransition] = useTransition();
   const { show } = useToast();
   const vocab = useTripVocab();
+  const { confirm, confirmDialog } = useConfirm();
+  const debt = `${fromName} an ${toName}, ${formatEuro(amount)}`;
 
   return (
+    <>
     <input
       type="checkbox"
       checked={optimisticSettled}
       disabled={pending || !canToggle}
-      onChange={(e) => {
+      onChange={async (e) => {
         if (!canToggle) return;
         const next = e.target.checked;
+        if (
+          onBehalf &&
+          !(await confirm({
+            title: next ? "Stellvertretend abhaken?" : "Häkchen entfernen?",
+            body: next
+              ? `Hat ${fromName} die ${formatEuro(amount)} an ${toName} bezahlt? Beide bekommen eine Mail, dass du das abgehakt hast.`
+              : `Die Zahlung von ${fromName} an ${toName} über ${formatEuro(amount)} gilt danach wieder als offen.`,
+            confirmLabel: next ? "Abhaken" : "Entfernen",
+          }))
+        ) {
+          return;
+        }
         startTransition(async () => {
           setOptimisticSettled(next);
           const res = await toggleDebtSettled({
@@ -81,8 +108,10 @@ export function DebtCheckbox({
         });
       }}
       className="h-5 w-5 cursor-pointer rounded border-rule disabled:cursor-not-allowed disabled:opacity-50"
-      aria-label={optimisticSettled ? "Als unbezahlt markieren" : "Als erledigt markieren"}
-      title={canToggle ? undefined : "Nur wer zahlt oder das Geld bekommt darf das Häkchen setzen."}
+      aria-label={`${debt}: bezahlt`}
+      title={canToggle ? undefined : (lockedReason ?? "Das Häkchen setzen nur die beiden Beteiligten oder die Leitung.")}
     />
+    {confirmDialog}
+    </>
   );
 }

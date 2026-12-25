@@ -52,6 +52,17 @@ export function settlementUpdatedPush(tripName: string, tripId: string): PushPay
   };
 }
 
+/** Einmalige Erinnerung eine Woche nach der Abrechnung. */
+export function debtReminderPush(tripName: string, tripId: string, amount: number): PushPayload {
+  return {
+    title: `Noch offen: ${fmtEuro(amount)}`,
+    body: `Aus der Abrechnung für „${cleanLine(tripName)}“. Tippe für die Zahlungsdaten.`,
+    url: tripUrl(tripId, "/debts"),
+    tag: `debt-reminder-${tripId}`,
+    alwaysShow: true,
+  };
+}
+
 /**
  * An die Gegenpartei eines abgehakten Schuldpostens. `recipientRole` ist die
  * Rolle des EMPFÄNGERS dieses Pushes (nicht des Auslösers): Bekommt der

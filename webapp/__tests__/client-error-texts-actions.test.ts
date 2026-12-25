@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Map()) }));
 vi.mock("@/lib/auth/origin", async (orig) => ({ ...(await orig<object>()), resolveOrigin: vi.fn(() => "https://bordkasse.dieter.ms") }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMagicLink: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/auth/invite", () => ({ sendInvitationMail: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/auth/authz", () => ({
   requireSkipperOrAdmin: vi.fn(),

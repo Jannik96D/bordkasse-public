@@ -1,7 +1,6 @@
 "use server";
 
 import { z } from "zod";
-import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { ResolvePendingIds, readResolvePendingIds, resolvePendingReports, overflowKeyFor } from "@/lib/prepayments/resolve-pending";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -27,9 +26,9 @@ import {
 import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { calculateObligations } from "@/lib/calc/prepayment-shares";
 import type { PrepaymentMember, PrepaymentCabin } from "@/lib/calc/prepayment-shares";
-import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { sendInvitationMail } from "@/lib/auth/invite";
 import { withinInviteLimit } from "@/lib/auth/action-rate-limit";
-import { resolveOrigin, appOrigin } from "@/lib/auth/origin";
+import { appOrigin } from "@/lib/auth/origin";
 import { dbErr } from "@/lib/errors";
 import { round2, daysBetween, displayNameFromEmail, formatEuro } from "@/lib/utils";
 
@@ -1760,9 +1759,9 @@ export async function replaceMember(
     // bei Überschreitung bleibt die Person angelegt, nur der Link geht nicht raus.
     if (!newPersonRow?.auth_user_id && (await withinInviteLimit(person.id, trip_id))) {
       try {
-        const hdrs = await headers();
-        const origin = resolveOrigin(hdrs.get("origin"));
-        await sendInvitationMagicLink(new_email, origin);
+        await sendInvitationMail(supabase, {
+          tripId: trip_id, personId: newPersonId, email: new_email, actorPersonId: person.id,
+        });
       } catch (e) {
         console.error("[bordkasse:invite]", e);
       }

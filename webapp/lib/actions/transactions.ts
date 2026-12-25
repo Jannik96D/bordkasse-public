@@ -22,7 +22,7 @@ import { assertTripNotArchived } from "@/lib/auth/trip-state";
 import { logAudit } from "@/lib/db/audit";
 import { markBalancesMayHaveChanged } from "@/lib/db/settlement-marker";
 import { tripVocab } from "@/lib/trip-vocab";
-import { round2 } from "@/lib/utils";
+import { formatDate, round2 } from "@/lib/utils";
 import { resolveExpenseCurrency, resolveCreditCurrency } from "@/lib/rates/resolve";
 import { ExpenseSchema, CreditSchema } from "@/lib/validation/transaction-schema";
 
@@ -1022,6 +1022,10 @@ export async function updateExpense(_prev: TxState, formData: FormData): Promise
   redirect(`/trips/${txData.trip_id}/transactions?toast=expense-updated`);
 }
 
+export type DeleteResult =
+  | { ok: true; wasKaution: boolean; /** Über restoreTransaction rückgängig zu machen. */ restorable: boolean }
+  | { ok: false; message: string };
+
 /**
  * Prüft, ob eine der angegebenen category_ids zur "Kaution"-Default-Kategorie
  * gehört. Wir matchen am Kategorie-Namen (statt einer harten ID), weil jeder
@@ -1245,7 +1249,7 @@ export async function updateCredit(_prev: TxState, formData: FormData): Promise<
 export async function deleteTransaction(
   transactionId: string,
   tripId: string,
-): Promise<{ ok: boolean; wasKaution: boolean }> {
+): Promise<DeleteResult> {
   // Fund 43 (Sanierungsplan PR 3, Grill-Review): `requireMember` sperrt einen
   // globalen Admin aus, der (noch) nicht Crew dieses Törns ist — laut
   // App-Konzept soll Admin aber überall Zugriff haben. Lockerung auf
@@ -1257,22 +1261,22 @@ export async function deleteTransaction(
       if (person) auth = { ok: true, personId: person.id };
     }
   }
-  if (!auth.ok) return { ok: false, wasKaution: false };
+  if (!auth.ok) return { ok: false, message: auth.message };
   const supabase = createAdminClient();
 
   const archivedCheck = await assertTripNotArchived(supabase, tripId);
-  if (!archivedCheck.ok) return { ok: false, wasKaution: false };
+  if (!archivedCheck.ok) return { ok: false, message: archivedCheck.message };
 
   const { data: existing } = await supabase
     .from("transactions")
-    .select("category_id, trip_id, created_by, type, item_id, credit_from")
+    .select("category_id, trip_id, created_by, type, item_id, tranche_id, credit_from, deleted_at")
     .eq("id", transactionId)
     .maybeSingle();
   // IDOR-Schutz: requireMember(tripId) prüft nur die Mitgliedschaft im
   // übergebenen Törn. Ohne diese Zugehörigkeits-Prüfung könnte ein Mitglied
   // von Törn A eine beliebige fremde transactionId (Törn B) löschen.
-  if (!existing || existing.trip_id !== tripId) {
-    return { ok: false, wasKaution: false };
+  if (!existing || existing.trip_id !== tripId || existing.deleted_at) {
+    return { ok: false, message: "Diese Buchung gibt es nicht mehr. Bitte Seite neu laden." };
   }
   // Löschen darf nur, wer auch editieren darf: Ersteller, Skipper oder Admin.
   // Vorher reichte bloße Mitgliedschaft — die destruktive Aktion war damit
@@ -1294,14 +1298,21 @@ export async function deleteTransaction(
       ? (await requireSkipperOrAdmin(tripId)).ok
       : await canEditTransaction(tripId, existing.created_by, auth.personId);
   if (!canDelete) {
-    return { ok: false, wasKaution: false };
+    return { ok: false, message: "Du darfst diese Buchung nicht löschen." };
   }
   const wasKaution = await isKautionCategory(supabase, tripId, existing.category_id);
-  await supabase
+  const { error: delErr } = await supabase
     .from("transactions")
-    .update({ deleted_at: new Date().toISOString() })
+    .update({
+      deleted_at: new Date().toISOString(),
+      // Für restoreTransaction (0069): Topf zum Zeitpunkt des Löschens.
+      deleted_pool: existing.item_id ? "item" : existing.tranche_id ? "tranche" : "bordkasse",
+    })
     .eq("id", transactionId)
     .eq("trip_id", tripId);
+  if (delErr) {
+    return { ok: false, message: dbErrorMessage(delErr, "Löschen fehlgeschlagen. Bitte erneut versuchen.") };
+  }
   await logAudit(supabase, {
     table_name: "transactions",
     operation: "DELETE",
@@ -1326,7 +1337,129 @@ export async function deleteTransaction(
   revalidatePath(`/trips/${tripId}/transactions`);
   revalidatePath(`/trips/${tripId}/balance`);
   revalidatePath(`/trips/${tripId}/debts`);
-  return { ok: true, wasKaution };
+  return {
+    ok: true,
+    wasKaution,
+    restorable: !existing.item_id && !(existing.type === "credit" && existing.tranche_id),
+  };
+}
+
+/**
+ * Gelöschte Buchung zurückholen. Gleiche Rechte wie beim Löschen: Ausgaben
+ * Ersteller/Skipper/Admin, Gutschriften Skipper/Admin.
+ *
+ * Nur Bordkasse-Buchungen und Anbieter-Überweisungen mit Rate. Einzahlungen zu
+ * Anzahlung oder weiteren Zahlungen werden neu erfasst: an ihnen hängen
+ * Selbstmeldung, vorstreckende Person und Soll, die sich inzwischen geändert
+ * haben können. Weil sich seit dem Löschen auch Crew, Törndatum und Raten
+ * ändern können, laufen dieselben Prüfungen wie beim Anlegen — sonst ginge die
+ * Bilanz nicht mehr auf 0 auf.
+ */
+export async function restoreTransaction(
+  transactionId: string,
+  tripId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!TransactionId.safeParse(transactionId).success || !TransactionId.safeParse(tripId).success) {
+    return { ok: false, message: "Ungültige Anfrage." };
+  }
+  let auth = await requireMember(tripId);
+  if (!auth.ok && (await isAdmin())) {
+    const person = await getCurrentPerson();
+    if (person) auth = { ok: true, personId: person.id };
+  }
+  if (!auth.ok) return { ok: false, message: auth.message };
+  const supabase = createAdminClient();
+
+  const archivedCheck = await assertTripNotArchived(supabase, tripId);
+  if (!archivedCheck.ok) return { ok: false, message: archivedCheck.message };
+
+  const { data: tx, error: readErr } = await supabase
+    .from("transactions")
+    .select(
+      "id, type, date, split_type, paid_by, credit_from, credit_to, credit_to_all, created_by, tranche_id, item_id, deleted_at, deleted_pool",
+    )
+    .eq("id", transactionId)
+    .eq("trip_id", tripId)
+    .maybeSingle();
+  if (readErr) return { ok: false, message: dbErrorMessage(readErr, "Wiederherstellen fehlgeschlagen. Bitte erneut versuchen.") };
+  if (!tx) return { ok: false, message: "Buchung nicht gefunden. Bitte Seite neu laden." };
+  if (!tx.deleted_at) return { ok: true }; // Doppelklick / schon zurückgeholt
+
+  const mayRestore =
+    tx.type === "credit"
+      ? (await requireSkipperOrAdmin(tripId)).ok
+      : await canEditTransaction(tripId, tx.created_by, auth.personId);
+  if (!mayRestore) return { ok: false, message: "Du darfst diese Buchung nicht wiederherstellen." };
+
+  const again = "Bitte erfasse die Buchung neu.";
+  const fromPool = tx.deleted_pool === "tranche" && tx.type === "expense";
+  if (tx.item_id || (tx.deleted_pool !== "bordkasse" && !fromPool)) {
+    return { ok: false, message: `Diese Buchung lässt sich nicht wiederherstellen. ${again}` };
+  }
+  if (fromPool) {
+    if (!tx.tranche_id) {
+      return { ok: false, message: `Die Anzahlungsrate dieser Buchung gibt es nicht mehr. ${again}` };
+    }
+    // Wie beim Zuordnen einer Rate (createExpense): nicht für jedes Crewmitglied.
+    const poolAuth = await requireSkipperAdminOrAdvancer(tripId);
+    if (!poolAuth.ok) return { ok: false, message: poolAuth.message };
+  }
+
+  const { data: parts, error: partErr } = await supabase
+    .from("transaction_participants")
+    .select("person_id")
+    .eq("transaction_id", transactionId);
+  if (partErr) return { ok: false, message: dbErrorMessage(partErr, "Wiederherstellen fehlgeschlagen. Bitte erneut versuchen.") };
+  const participantIds = (parts ?? []).map((p) => p.person_id as string);
+
+  const payer = tx.type === "expense" ? tx.paid_by : tx.credit_from;
+  const needsParticipants = tx.split_type === "individual" || tx.split_type === "per_person";
+  const incomplete =
+    !payer ||
+    (tx.type === "credit" && !tx.credit_to && !tx.credit_to_all) ||
+    (tx.type === "expense" && needsParticipants && participantIds.length === 0);
+  if (
+    incomplete ||
+    !(await personsBelongToTrip(supabase, [tx.paid_by, tx.credit_from, tx.credit_to, ...participantIds], tripId))
+  ) {
+    return { ok: false, message: `Eine beteiligte Person ist nicht mehr dabei. ${again}` };
+  }
+  if (tx.type === "credit" && tx.credit_to_all && !(await crewCountAtLeastTwo(supabase, tripId))) {
+    return { ok: false, message: "Eine Gutschrift „An Alle“ braucht mindestens zwei Personen." };
+  }
+  if (tx.type === "expense") {
+    const onBoard = await checkOnBoardDate(supabase, tripId, { date: tx.date, split_type: tx.split_type }, tx.tranche_id);
+    if (!onBoard.ok) {
+      return { ok: false, message: `Am ${formatDate(tx.date)} ist inzwischen niemand mehr anwesend. ${again}` };
+    }
+  }
+
+  // `deleted_at` im Filter: von zwei gleichzeitigen Klicks schreibt nur einer.
+  const { data: restored, error } = await supabase
+    .from("transactions")
+    .update({ deleted_at: null, deleted_pool: null })
+    .eq("id", transactionId)
+    .eq("trip_id", tripId)
+    .not("deleted_at", "is", null)
+    .select("id");
+  if (error) return { ok: false, message: dbErrorMessage(error, "Wiederherstellen fehlgeschlagen. Bitte erneut versuchen.") };
+  if (restored && restored.length > 0) {
+    await logAudit(supabase, {
+      table_name: "transactions",
+      operation: "UPDATE",
+      record_id: transactionId,
+      trip_id: tripId,
+      actor_person_id: auth.personId,
+      payload: { restored: true },
+    });
+    await markPostSettlementChange(supabase, tripId);
+  }
+  revalidatePath(`/trips/${tripId}`);
+  revalidatePath(`/trips/${tripId}/transactions`);
+  revalidatePath(`/trips/${tripId}/balance`);
+  revalidatePath(`/trips/${tripId}/debts`);
+  revalidatePath(`/trips/${tripId}/prepayments`);
+  return { ok: true };
 }
 
 /**

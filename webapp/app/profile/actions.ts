@@ -104,7 +104,7 @@ export async function exportMyData(): Promise<ExportResult> {
   const me = person.id;
 
   try {
-    const [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo] =
+    const [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo, payment] =
       await Promise.all([
         supabase.from("persons").select("id, display_name, is_alcoholic, created_at").eq("id", me).maybeSingle(),
         supabase.from("persons_private").select("last_name, email").eq("person_id", me).maybeSingle(),
@@ -127,13 +127,14 @@ export async function exportMyData(): Promise<ExportResult> {
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("paid_by", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_from", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_to", me).is("deleted_at", null),
+        supabase.from("person_payment_details").select("account_holder, iban, paypal_handle").eq("person_id", me).maybeSingle(),
       ]);
 
     // Ein unvollständiger DSGVO-Export ist schlimmer als gar keiner: ohne
     // diese Prüfung lieferte z. B. eine fehlende Spalte (Versionsversatz
     // App ↔ DB, siehe Deploy-Reihenfolge Migration 0058) still einen Export
     // ganz ohne Buchungen.
-    const failed = [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo]
+    const failed = [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo, payment]
       .find((r) => r.error);
     if (failed?.error) throw new Error(failed.error.message);
 
@@ -142,6 +143,7 @@ export async function exportMyData(): Promise<ExportResult> {
       hinweis:
         "Export deiner in der Bordkasse gespeicherten personenbezogenen Daten (DSGVO Art. 20).",
       profil: { ...(profile.data ?? {}), ...(priv.data ?? {}) },
+      zahlungsdaten: payment.data ?? null,
       mitgliedschaften: memberships.data ?? [],
       buchungen_bezahlt: paid.data ?? [],
       gutschriften_von_mir: creditFrom.data ?? [],

@@ -290,3 +290,57 @@ export async function countMyTransactions(
     .is("deleted_at", null);
   return count ?? 0;
 }
+
+export interface DeletedTransactionRow {
+  id: string;
+  type: "expense" | "credit";
+  date: string;
+  description: string | null;
+  amount: number;
+  /** Zahlende bzw. gebende Person. */
+  person_name: string | null;
+  created_by_id: string | null;
+  /** Anbieter-Überweisung mit Rate: nur Skipper/Admin/vorstreckende Person. */
+  has_tranche: boolean;
+}
+
+/** Die zuletzt gelöschten Buchungen, die sich wiederherstellen lassen (0069). */
+export async function listDeletedTransactions(tripId: string): Promise<DeletedTransactionRow[]> {
+  const supabase = await readClient();
+  const { data, error } = await supabase
+    .from("transactions")
+    .select(`
+      id, type, date, description, amount, tip_amount, created_by, tranche_id, deleted_pool,
+      paid_person:persons!transactions_paid_by_fkey(display_name),
+      from_person:persons!transactions_credit_from_fkey(display_name)
+    `)
+    .eq("trip_id", tripId)
+    .not("deleted_at", "is", null)
+    .in("deleted_pool", ["bordkasse", "tranche"])
+    .order("deleted_at", { ascending: false })
+    .limit(20);
+  if (error || !data) {
+    // Beiwerk: die Buchungsliste darf daran nicht scheitern.
+    if (error) console.error("[bordkasse:db] listDeletedTransactions:", error.message);
+    return [];
+  }
+  type Person = { display_name: string } | { display_name: string }[] | null;
+  type Raw = {
+    id: string; type: "expense" | "credit"; date: string; description: string | null;
+    amount: number | string; tip_amount: number | string | null; created_by: string | null;
+    tranche_id: string | null; deleted_pool: string; paid_person: Person; from_person: Person;
+  };
+  const nameOf = (p: Person) => (Array.isArray(p) ? p[0]?.display_name : p?.display_name) ?? null;
+  return (data as unknown as Raw[])
+    .filter((r) => r.deleted_pool === "bordkasse" || (r.type === "expense" && r.tranche_id !== null))
+    .map((r) => ({
+      id: r.id,
+      type: r.type,
+      date: r.date,
+      description: r.description,
+      amount: Number(r.amount) + (r.type === "expense" ? Number(r.tip_amount ?? 0) : 0),
+      person_name: nameOf(r.type === "expense" ? r.paid_person : r.from_person),
+      created_by_id: r.created_by,
+      has_tranche: r.tranche_id !== null,
+    }));
+}
