@@ -944,24 +944,28 @@ und keine Crew entfernen.
 
 1. **Mergen** und warten, bis der Image-Build auf GitHub fertig ist. Das allein
    ändert in Produktion nichts.
-2. **Trockenlauf vor dem Merge im Infra-Repo** (ändert nichts, sperrt kurz
-   `trip_members` und `settled_debts`), per Issue bei Nico: in einer
-   Transaktion (`begin;`) zuerst
-   `migrations/0068_pool_surplus_in_bordkasse.sql`, dann `ops/check-0068.sql`
-   ausführen, mit `ON_ERROR_STOP=1`. Das Rollback steht am Ende von
-   `check-0068.sql`.
-
-   Jede Zeile `mehrbetrag` heißt: `advancer_id` schuldet `person_id` nach der
-   Migration diesen Betrag. Das ist richtig, solange er noch nicht
-   zurückgezahlt wurde. **Wurde er schon privat zurückgezahlt**, nach dem Deploy
-   eine Gutschrift von `advancer_id` an `person_id` über genau diesen Betrag
-   erfassen (Skipper oder Admin; ein archivierter Törn muss dafür kurz aus dem
-   Archiv). Nicht einfach auf der Schuldenseite abhaken: dort ist der Betrag mit
-   den übrigen Schulden verrechnet, ein Häkchen würde etwas anderes begleichen.
-   Bis das erledigt ist, überspringt die automatische Löschung den Törn.
-3. **Deployen:** im Infra-Repo **Actions → app-update**, den entstandenen PR
+2. **Deployen:** im Infra-Repo **Actions → app-update**, den entstandenen PR
    (neues Image und Migration 0068) mit grünem `validate` mergen. Das geht
-   sofort live.
+   sofort live. Scheitert die Migration, wird sie ganz zurückgerollt und die
+   alte App läuft weiter.
+3. **Danach in der App prüfen.** 0068 ändert keine Buchungen und keine Beträge,
+   sondern nur, was als offen gilt. Abgerechnete Törns mit einem Mehrbetrag
+   zeigen den Banner „Bilanz hat sich seit der Abrechnung geändert“, bei allen
+   anderen steht er auf der Schuldenseite. Mails gehen dabei keine raus. Die
+   Update-Mail erst verschicken, wenn das geklärt ist.
+
+   Ein Mehrbetrag heißt: die vorstreckende Person schuldet ihn der Person, die
+   zu viel eingezahlt hat. Das ist richtig, solange er noch nicht zurückgezahlt
+   wurde. **Wurde er schon privat zurückgezahlt**, eine Gutschrift von der
+   vorstreckenden an die andere Person über genau diesen Betrag erfassen
+   (Skipper oder Admin; ein archivierter Törn muss dafür kurz aus dem Archiv).
+   Nicht einfach auf der Schuldenseite abhaken: dort ist der Betrag mit den
+   übrigen Schulden verrechnet, ein Häkchen würde etwas anderes begleichen. Bis
+   das erledigt ist, überspringt die automatische Löschung den Törn.
+
+Ein Trockenlauf vorab ist nicht nötig (Entscheidung vom 25.12.2026).
+`ops/check-0068.sql` listet die Mehrbeträge auf, falls die Prüfung in der App
+nicht reicht; dafür braucht es Datenbankzugriff, also ein Issue bei Nico.
 
 Ein Revert der App im Infra-Repo nimmt die Migration nicht zurück, und die alte
 App kann mit dem neuen Schema nicht abhaken. Fehler deshalb nach vorne beheben.
