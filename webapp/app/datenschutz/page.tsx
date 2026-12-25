@@ -138,7 +138,8 @@ export default function DatenschutzPage() {
             <li>
               <strong>Sicherungskopien</strong>: Einmal täglich wird die gesamte Datenbank
               gesichert, vor der Übertragung verschlüsselt (AES-256) und beim
-              US-amerikanischen Anbieter Backblaze (Backblaze B2) gespeichert.
+              US-amerikanischen Anbieter Backblaze (Backblaze B2) in einem Rechenzentrum in
+              der EU gespeichert. Backblaze kann den Inhalt nicht lesen.
             </li>
             <li>
               <strong>E-Mail-Versand</strong>: eigener Mailserver bei whost.dev (Deutschland)
