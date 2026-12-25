@@ -221,6 +221,17 @@ BEGIN
     -- ein Fehler rollt nur DIESEN Törn zurück, der Lauf geht weiter.
     BEGIN
       IF trip_rec.expired THEN
+        -- Gleiche Sperre wie settle_debt, dann neu prüfen: eine währenddessen
+        -- verschickte Abrechnung hebt den Löschtag auf.
+        PERFORM pg_advisory_xact_lock(hashtextextended(trip_rec.id::text, 63));
+        PERFORM 1 FROM trips
+          WHERE id = trip_rec.id
+            AND retention_purged_at IS NULL
+            AND retention_delete_on <= (now() AT TIME ZONE 'UTC')::date
+          FOR UPDATE;
+        IF NOT FOUND THEN
+          CONTINUE;
+        END IF;
         result := anonymize_trip_data(trip_rec.id);
       ELSE
         result := purge_trip_data(trip_rec.id, FALSE);

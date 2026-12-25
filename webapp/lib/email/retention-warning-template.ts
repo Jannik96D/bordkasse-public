@@ -10,8 +10,12 @@ export type RetentionWarningParams = {
   /** Löschtag, fertig formatiert. */
   deleteOn: string;
   settlementAnnounced: boolean;
-  /** Salden (+ = bekommt noch, − = zahlt noch), Anzahlung getrennt von der Kasse. */
-  balances: { name: string; kitty: number; pool: number }[];
+  /** Bordkasse-Salden (+ = bekommt noch, − = zahlt noch). */
+  balances: { name: string; balance: number }[];
+  /** Anzahlung und weitere Zahlungen: eingezahlt und Soll je Person. */
+  prepayments: { name: string; paid: number; soll: number }[];
+  /** Gemeldete, noch nicht bestätigte Einzahlungen. */
+  pending: { name: string; amount: number }[];
   /** Offene Überweisungen aus simplify_debts. */
   debts: { from: string; to: string; amount: number }[];
   appUrl: string;
@@ -27,19 +31,26 @@ export function renderRetentionWarningMail(p: RetentionWarningParams): { html: s
   const subject = `${tripName}: Daten werden am ${p.deleteOn} gelöscht`;
   const reason = p.settlementAnnounced ? "Es sind noch nicht alle Zahlungen abgehakt." : "Die Abrechnung wurde noch nicht verschickt.";
   const intro = `„${tripName}“ ist lange vorbei, aber noch nicht abgeschlossen: ${reason} Am ${p.deleteOn} löscht die App die personenbezogenen Daten automatisch, auch wenn dann noch etwas offen ist. Hier ist der heutige Stand für dich.`;
-  const hint = `Bis dahin kannst du alles noch in der App ansehen und abschließen. Sind die Abrechnung verschickt und alle Zahlungen abgehakt, wird in der folgenden Nacht gelöscht. Die Statistik bleibt ohne Personenbezug erhalten. Diese Mail enthält Daten der ${vocab.crew}: Bitte lösche sie, wenn du sie nicht mehr brauchst.`;
+  const extension = p.settlementAnnounced ? "" : " Verschickst du die Abrechnung noch, gilt eine neue Frist: 3 Monate ab dem Versand.";
+  const hint = `Bis dahin kannst du alles noch in der App ansehen und abschließen.${extension} Sind die Abrechnung verschickt und alle Zahlungen abgehakt, wird in der folgenden Nacht gelöscht. Die Statistik bleibt ohne Personenbezug erhalten. Diese Mail enthält Daten der ${vocab.crew}: Bitte lösche sie, wenn du sie nicht mehr brauchst.`;
 
   const sections: { title: string; lines: string[] }[] = [
-    { title: `Stand ${vocab.kitty}`, lines: p.balances.map((b) => `${b.name}: ${saldo(b.kitty)}`) },
+    { title: `Stand ${vocab.kitty}`, lines: p.balances.map((b) => `${b.name}: ${saldo(b.balance)}`) },
     {
       title: "Offene Zahlungen",
       lines: p.debts.length ? p.debts.map((d) => `${d.from} zahlt ${fmtEuro(d.amount)} an ${d.to}`) : ["Keine"],
     },
   ];
-  if (p.balances.some((b) => Math.abs(b.pool) > 0.005)) {
+  if (p.prepayments.length > 0) {
     sections.push({
       title: "Anzahlung und weitere Zahlungen",
-      lines: p.balances.map((b) => `${b.name}: ${saldo(b.pool)}`),
+      lines: p.prepayments.map((x) => `${x.name}: ${fmtEuro(x.paid)} von ${fmtEuro(x.soll)} eingezahlt`),
+    });
+  }
+  if (p.pending.length > 0) {
+    sections.push({
+      title: "Gemeldet, aber nicht bestätigt",
+      lines: p.pending.map((x) => `${x.name}: ${fmtEuro(x.amount)}`),
     });
   }
 

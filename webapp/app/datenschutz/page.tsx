@@ -184,8 +184,8 @@ export default function DatenschutzPage() {
             zählen die 3 Monate ab dem Versand. Bis dahin bleiben die Daten erhalten, damit offene
             Zahlungen nachvollziehbar sind. Mindestens 14 Tage vor dieser Löschung schickt die App
             den Skippern bzw. der Reiseleitung eine E-Mail mit dem letzten Stand: Anzeigenamen,
-            Salden und offene Zahlungen. Hat von ihnen niemand eine E-Mail-Adresse hinterlegt, geht
-            sie an die Admins der App. Erst wenn diese E-Mail verschickt ist, wird gelöscht. Klappt
+            Salden sowie geleistete, gemeldete und offene Zahlungen. Ist von ihnen niemand per
+            E-Mail erreichbar, geht sie an die Admins der App. Erst wenn diese E-Mail verschickt ist, wird gelöscht. Klappt
             der Versand nicht, verschiebt sich die Löschung entsprechend.
           </p>
           <p className="mt-2">
