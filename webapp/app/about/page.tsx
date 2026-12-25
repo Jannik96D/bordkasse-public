@@ -305,10 +305,8 @@ const features: Feature[] = [
           nach 90 Tagen.
         </p>
         <p className="mt-2">
-          Streckst du vor dem Törn etwas vor, trägst du deine Daten unter
-          „Anzahlungen“ ein. Dort sieht sie nur, wer dir noch einen Anteil
-          schuldet. Nach der Abrechnung sind sie schon vorausgefüllt, wenn sie
-          noch gespeichert sind.
+          Streckst du vor dem Törn etwas vor, gibst du deine Daten genauso unter
+          „Anzahlungen“ frei. Nach der Abrechnung sind sie schon ausgefüllt.
         </p>
       </>
     ),

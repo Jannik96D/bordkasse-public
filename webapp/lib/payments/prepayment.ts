@@ -9,14 +9,9 @@ type Admin = ReturnType<typeof createAdminClient>;
 /**
  * Zahlungsdaten für die Zeit VOR dem Törn: Anzahlung und weitere Zahlungen.
  *
- * Dieselbe Vorgabe wie nach der Abrechnung: sehen darf sie nur die Person
- * selbst und wer ihr Geld schicken muss. Wer das ist, steht hier fest: alle mit
- * einem offenen Anteil. Eine Freigabe mit Namen wie bei Schulden braucht es
- * nicht, denn einen Anteil kann sich kein Crewmitglied selbst anlegen; Plan und
- * weitere Zahlungen bearbeiten nur Skipper und Admin.
- *
- * Eintragen kann sie nur die vorstreckende Person selbst, nie der Skipper für
- * sie: sonst landete das Geld womöglich bei jemand anderem.
+ * Dieselbe Vorgabe und dieselbe Freigabe mit Namen wie nach der Abrechnung
+ * (release.ts). Ein offener Anteil allein genügt nicht: Skipper und Admin legen
+ * Anteile an und könnten sich sonst selbst einen Cent zuteilen und mitlesen.
  */
 
 /** "plan" oder die ID einer weiteren Zahlung. */
@@ -28,15 +23,16 @@ export interface Due {
   label: string;
   from: string;
   to: string;
-  /** Beim Plan die nächste offene Rate, sonst der offene Rest. */
+  /** Beim Plan die nächste offene Rate, sonst der offene Rest. 0 = alles schon gemeldet. */
   amount: number;
+  /** Alles, was für diese Quelle noch nicht bestätigt bezahlt ist. */
+  total: number;
 }
 
 export interface PrepaymentDues {
   dues: Due[];
-  /** Personen, die etwas vorstrecken und deshalb Daten eintragen dürfen. */
-  receivers: Set<string>;
   endDate: string;
+  settled: boolean;
 }
 
 const cents = (n: number) => Math.round(n * 100) / 100;
@@ -45,7 +41,7 @@ const cents = (n: number) => Math.round(n * 100) / 100;
 export async function prepaymentDues(supabase: Admin, tripId: string): Promise<PrepaymentDues | null> {
   const list = (table: string, cols: string) => supabase.from(table).select(cols).eq("trip_id", tripId);
   const [tripRes, planRes, ...lists] = await Promise.all([
-    supabase.from("trips").select("skipper_id, end_date").eq("id", tripId).maybeSingle(),
+    supabase.from("trips").select("skipper_id, end_date, settlement_announced_at").eq("id", tripId).maybeSingle(),
     supabase.from("prepayment_plan").select("advancer_person_id").eq("trip_id", tripId).maybeSingle(),
     list("prepayment_tranches", "id, label, percent, due_date"),
     list("prepayment_obligations", "person_id, total_amount"),
@@ -54,79 +50,102 @@ export async function prepaymentDues(supabase: Admin, tripId: string): Promise<P
     list("prepayment_item_obligations", "item_id, person_id, amount"),
     list("v_prepayment_item_payments", "item_id, person_id, paid_amount"),
     list("trip_members", "person_id"),
+    list("v_prepayment_pending", "tranche_id, person_id, amount"),
+    list("v_prepayment_item_pending", "item_id, person_id, amount"),
   ]);
   const failed = [tripRes, planRes, ...lists].find((r) => r.error);
   if (failed?.error) throw new Error(failed.error.message);
   if (!tripRes.data) return null;
   type R = Record<string, string | number>;
-  const [tranches, shares, paid, items, itemShares, itemPaid, members] = lists.map((r) => (r.data ?? []) as unknown as R[]);
+  const [tranches, shares, paid, items, itemShares, itemPaid, members, pending, itemPending] = lists.map((r) => (r.data ?? []) as unknown as R[]);
   const crew = new Set(members.map((m) => m.person_id as string));
 
   const dues: Due[] = [];
-  const receivers = new Set<string>();
   const advancer = planRes.data ? ((planRes.data.advancer_person_id ?? tripRes.data.skipper_id) as string | null) : null;
   if (advancer && crew.has(advancer)) {
-    receivers.add(advancer);
     const rates = tranches.map((t) => ({ id: String(t.id), label: String(t.label), percent: Number(t.percent), due_date: String(t.due_date) }));
     for (const s of shares) {
       if (s.person_id === advancer) continue;
-      const net = netPersonRates(Number(s.total_amount), rates, (id) =>
-        paid.filter((p) => p.tranche_id === id && p.person_id === s.person_id).reduce((a, p) => a + Number(p.paid_amount), 0));
-      const next = [...rates].sort((a, b) => a.due_date.localeCompare(b.due_date)).find((r) => net.get(r.id)!.open > 0.005);
-      if (next) dues.push({ source: "plan", label: next.label, from: String(s.person_id), to: advancer, amount: net.get(next.id)!.open });
+      const sum = (rows: R[], col: string) => (id: string) =>
+        rows.filter((p) => p.tranche_id === id && p.person_id === s.person_id).reduce((a, p) => a + Number(p[col]), 0);
+      const net = netPersonRates(Number(s.total_amount), rates, sum(paid, "paid_amount"), sum(pending, "amount"));
+      const total = cents([...net.values()].reduce((a, r) => a + r.open, 0));
+      if (total <= 0.005) continue;
+      const byDate = [...rates].sort((a, b) => a.due_date.localeCompare(b.due_date));
+      // Schon Gemeldetes nicht noch einmal anfordern.
+      const next = byDate.find((r) => net.get(r.id)!.unreported > 0.005);
+      dues.push({ source: "plan", label: next?.label ?? "", from: String(s.person_id), to: advancer, amount: next ? net.get(next.id)!.unreported : 0, total });
     }
   }
   for (const item of items) {
     const payee = String(item.payee_person_id);
     if (!crew.has(payee)) continue;
-    receivers.add(payee);
     for (const s of itemShares.filter((x) => x.item_id === item.id && x.person_id !== payee)) {
-      const already = itemPaid.filter((p) => p.item_id === item.id && p.person_id === s.person_id).reduce((a, p) => a + Number(p.paid_amount), 0);
-      const open = cents(Number(s.amount) - already);
-      if (open > 0.005) dues.push({ source: String(item.id), label: String(item.label), from: String(s.person_id), to: payee, amount: open });
+      const sum = (rows: R[], col: string) =>
+        rows.filter((p) => p.item_id === item.id && p.person_id === s.person_id).reduce((a, p) => a + Number(p[col]), 0);
+      const total = cents(Number(s.amount) - sum(itemPaid, "paid_amount"));
+      if (total <= 0.005) continue;
+      const amount = Math.max(0, cents(total - sum(itemPending, "amount")));
+      dues.push({ source: String(item.id), label: String(item.label), from: String(s.person_id), to: payee, amount, total });
     }
   }
-  return { dues, receivers, endDate: String(tripRes.data.end_date) };
+  return { dues, endDate: String(tripRes.data.end_date), settled: !!tripRes.data.settlement_announced_at };
 }
 
 const context = (tripId: string, ownerId: string) => `${tripId}:${ownerId}:prepayment`;
 export { context as prepaymentSealContext };
 
-async function readRow(supabase: Admin, tripId: string, ownerId: string): Promise<string | null> {
+/** So lange nach dem Ende bleiben vor dem Törn eingetragene Daten höchstens gespeichert. */
+export const PREPAYMENT_DAYS_AFTER_TRIP = 30;
+export const prepaymentExpired = (endDate: string, nowMs: number) =>
+  nowMs >= Date.parse(`${endDate}T00:00:00Z`) + PREPAYMENT_DAYS_AFTER_TRIP * 86_400_000;
+
+async function readRow(supabase: Admin, tripId: string, ownerId: string): Promise<{ sealed: string; payer_ids: string[] } | null> {
   const { data, error } = await supabase
     .from("trip_payment_details")
-    .select("sealed")
+    .select("sealed, payer_ids")
     .eq("trip_id", tripId)
     .eq("person_id", ownerId)
     .eq("purpose", "prepayment")
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return (data?.sealed as string | undefined) ?? null;
+  return data as { sealed: string; payer_ids: string[] } | null;
 }
 
-/** Die eigenen Daten, zum Vorausfüllen. */
+/** Die eigenen Daten, zum Vorausfüllen nach der Abrechnung. */
 export async function ownPrepaymentDetails(supabase: Admin, tripId: string, me: string): Promise<PaymentDetails | null> {
-  const sealed = await readRow(supabase, tripId, me);
-  return sealed ? openPaymentDetails(context(tripId, me), sealed) : null;
+  const row = await readRow(supabase, tripId, me);
+  return row ? openPaymentDetails(context(tripId, me), row.sealed) : null;
 }
 
-/** Daten der Person, der `viewerId` für `source` noch Geld schickt; sonst null. */
+/** Daten der Person, der `viewerId` für `source` noch Geld schickt, wenn sie sie dafür freigegeben hat; sonst null. */
 export async function prepaymentInfoFor(
   supabase: Admin,
   args: { tripId: string; viewerId: string; source: DueSource },
 ): Promise<{ details: PaymentDetails; due: Due } | null> {
-  const due = (await prepaymentDues(supabase, args.tripId))?.dues.find((d) => d.from === args.viewerId && d.source === args.source);
+  const due = (await prepaymentDues(supabase, args.tripId))?.dues.find(
+    (d) => d.from === args.viewerId && d.source === args.source && d.amount > 0,
+  );
   if (!due) return null;
-  const sealed = await readRow(supabase, args.tripId, due.to);
-  const details = sealed ? openPaymentDetails(context(args.tripId, due.to), sealed) : null;
+  const row = await readRow(supabase, args.tripId, due.to);
+  if (!row?.payer_ids.includes(args.viewerId)) return null;
+  const details = openPaymentDetails(context(args.tripId, due.to), row.sealed);
   return details ? { details, due } : null;
 }
 
+/** Wer `me` noch wie viel schuldet, je Person zusammengezählt. */
+export function owedTo(dues: Due[], me: string): { id: string; amount: number }[] {
+  const sums = new Map<string, number>();
+  for (const d of dues) if (d.to === me) sums.set(d.from, cents((sums.get(d.from) ?? 0) + d.total));
+  return [...sums].map(([id, amount]) => ({ id, amount }));
+}
+
 export interface PrepaymentPageState {
-  /** Offene Anteile, zu denen es Daten gibt (ohne Inhalt). */
-  myPayments: { source: DueSource; label: string; toName: string }[];
-  /** null = ich strecke nichts vor. */
-  mine: { stored: boolean; payerNames: string[] } | null;
+  /** Offene Anteile, zu denen mir Daten freigegeben sind (ohne Inhalt). */
+  myPayments: { source: DueSource; label: string; to: string }[];
+  payers: { id: string; amount: number }[];
+  /** null = noch nichts eingetragen. */
+  releasedTo: string[] | null;
 }
 
 /** Für die Anzahlungsseite: nur WAS es gibt, nie den Inhalt. Wirft nie. */
@@ -134,26 +153,25 @@ export async function prepaymentPageState(
   supabase: Admin,
   tripId: string,
   me: string,
-  names: Map<string, string>,
-): Promise<PrepaymentPageState> {
+  nowMs: number = Date.now(),
+): Promise<PrepaymentPageState | null> {
   try {
-    const all = await prepaymentDues(supabase, tripId);
-    if (!all) return { myPayments: [], mine: null };
-    const { data, error } = await supabase
-      .from("trip_payment_details").select("person_id").eq("trip_id", tripId).eq("purpose", "prepayment");
+    const [all, { data, error }] = await Promise.all([
+      prepaymentDues(supabase, tripId),
+      supabase.from("trip_payment_details").select("person_id, payer_ids").eq("trip_id", tripId).eq("purpose", "prepayment"),
+    ]);
     if (error) throw new Error(error.message);
-    const stored = new Set((data ?? []).map((r) => r.person_id as string));
-    const name = (id: string) => names.get(id) ?? "?";
+    if (!all || prepaymentExpired(all.endDate, nowMs)) return null;
+    const released = new Map((data ?? []).map((r) => [r.person_id as string, r.payer_ids as string[]]));
     return {
       myPayments: all.dues
-        .filter((d) => d.from === me && stored.has(d.to))
-        .map((d) => ({ source: d.source, label: d.label, toName: name(d.to) })),
-      mine: all.receivers.has(me)
-        ? { stored: stored.has(me), payerNames: [...new Set(all.dues.filter((d) => d.to === me).map((d) => name(d.from)))] }
-        : null,
+        .filter((d) => d.from === me && d.amount > 0 && released.get(d.to)?.includes(me))
+        .map((d) => ({ source: d.source, label: d.label, to: d.to })),
+      payers: owedTo(all.dues, me),
+      releasedTo: released.get(me) ?? null,
     };
   } catch (e) {
     console.error("[bordkasse:payment] Anzahlung:", e instanceof Error ? e.message : "unbekannt");
-    return { myPayments: [], mine: null };
+    return null;
   }
 }

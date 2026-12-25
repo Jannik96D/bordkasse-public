@@ -11,10 +11,10 @@ import { paymentDetailsEnabled } from "@/lib/payments/seal";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
+import { PaymentRelease } from "@/components/payment-release";
 import { PaymentInfo } from "@/components/payment-info";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { DebtCheckbox } from "./debt-checkbox";
-import { PaymentRelease } from "./payment-release";
 
 export default async function DebtsPage({
   params,

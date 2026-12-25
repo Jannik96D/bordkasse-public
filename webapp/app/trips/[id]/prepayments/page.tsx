@@ -26,7 +26,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { prepaymentPageState } from "@/lib/payments/prepayment";
 import { paymentDetailsEnabled } from "@/lib/payments/seal";
 import { PaymentInfo } from "@/components/payment-info";
-import { PrepaymentDetails } from "./payment-details";
+import { PaymentRelease } from "@/components/payment-release";
 
 export default async function PrepaymentsPage({
   params,
@@ -74,15 +74,23 @@ export default async function PrepaymentsPage({
   // Zahlungsdaten: hier nur WAS es gibt; den Inhalt holt PaymentInfo per Action.
   const payment =
     myMember && paymentDetailsEnabled() && !trip.retention_purged_at
-      ? await prepaymentPageState(createAdminClient(), id, myMember.person_id, new Map(members.map((m) => [m.person_id, m.display_name])))
+      ? await prepaymentPageState(createAdminClient(), id, myMember.person_id)
       : null;
+  const memberOf = new Map(members.map((m) => [m.person_id, m]));
   const paymentSection = payment && (
     <>
-      {payment.mine && <PrepaymentDetails tripId={id} stored={payment.mine.stored} payerNames={payment.mine.payerNames} />}
+      <PaymentRelease
+        tripId={id}
+        purpose="prepayment"
+        payers={payment.payers.map((p) => ({
+          ...p, name: memberOf.get(p.id)?.display_name ?? "?", hasLogin: memberOf.get(p.id)?.is_ghost === false,
+        }))}
+        releasedTo={payment.releasedTo}
+      />
       {payment.myPayments.length > 0 && (
         <div className="mb-4">
           {payment.myPayments.map((p) => (
-            <PaymentInfo key={p.source} tripId={id} from={{ prepayment: p.source }} toName={p.toName} label={p.label} />
+            <PaymentInfo key={p.source} tripId={id} from={{ prepayment: p.source }} toName={memberOf.get(p.to)?.display_name ?? "?"} label={p.label} />
           ))}
         </div>
       )}

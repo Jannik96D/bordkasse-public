@@ -1,6 +1,6 @@
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { prepaymentDues } from "./prepayment";
+import { prepaymentDues, prepaymentExpired } from "./prepayment";
 import { openDebts } from "./release";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -14,8 +14,6 @@ const HOUR = 3_600_000;
 export const IDLE_HOURS = 47;
 /** Spätestens dann, auch wenn jemand nie zahlt. Neu freigeben geht jederzeit. */
 export const MAX_DAYS = 90;
-/** Vor dem Törn eingetragene Daten: Anzahlungen laufen oft über Monate. */
-export const PREPAYMENT_DAYS_AFTER_TRIP = 30;
 
 interface Row {
   trip_id: string;
@@ -67,8 +65,13 @@ async function isDue(supabase: Admin, row: Row, nowMs: number): Promise<boolean>
   if (row.purpose === "prepayment") {
     const all = await prepaymentDues(supabase, row.trip_id);
     if (!all) return true;
-    if (nowMs >= Date.parse(`${all.endDate}T00:00:00Z`) + PREPAYMENT_DAYS_AFTER_TRIP * 24 * HOUR) return true;
-    open = all.dues.some((d) => d.to === row.person_id);
+    if (prepaymentExpired(all.endDate, nowMs)) return true;
+    // Bis zur Abrechnung behalten, auch wenn alle Anteile da sind: dann sieht sie
+    // niemand mehr, aber das Freigabeformular füllt sich danach von selbst aus.
+    open =
+      !all.settled ||
+      all.dues.some((d) => d.to === row.person_id) ||
+      (await openDebts(supabase, row.trip_id)).some((d) => d.to_person_id === row.person_id);
   } else {
     if (nowMs - Date.parse(row.updated_at) >= MAX_DAYS * 24 * HOUR) return true;
     open = (await openDebts(supabase, row.trip_id)).some((d) => d.to_person_id === row.person_id);

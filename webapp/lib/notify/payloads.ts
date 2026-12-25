@@ -53,12 +53,12 @@ export function settlementUpdatedPush(tripName: string, tripId: string): PushPay
 }
 
 /** Ohne Zahlungsdaten: Mitteilungen liegen auf fremden Servern und Sperrbildschirmen. */
-export function paymentReleasedPush(ownerName: string, tripName: string, tripId: string): PushPayload {
+export function paymentReleasedPush(ownerName: string, tripName: string, tripId: string, purpose: "prepayment" | "settlement" = "settlement"): PushPayload {
   return {
     title: `Zahlungsdaten von ${cleanLine(ownerName)}`,
     body: `Für „${cleanLine(tripName)}“ freigegeben. Tippe, um sie zu sehen.`,
-    url: tripUrl(tripId, "/debts"),
-    tag: `payment-release-${tripId}`,
+    url: tripUrl(tripId, purpose === "prepayment" ? "/prepayments" : "/debts"),
+    tag: `payment-release-${purpose}-${tripId}`,
     alwaysShow: true,
   };
 }

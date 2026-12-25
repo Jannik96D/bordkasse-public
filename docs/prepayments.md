@@ -1259,7 +1259,7 @@ für unseren Törn {{trip_name}}:
 
   Betrag: {{amount}} €
   Fällig: {{due_date}}
-  Wohin:  steht in der App unter „Anzahlungen“
+  Wohin:  steht in der App unter „Anzahlungen“, sonst frag kurz nach
   Verwendungszweck: Anzahlung {{trip_name}} {{tranche_label}}
 
 Danke! 🙏 ⛵
@@ -1275,13 +1275,12 @@ Platzhalter werden zur Render-Zeit ersetzt. Modal hat „In Zwischenablage kopie
 
 Vorgabe des Nutzers: sehen darf sie nur die Person selbst und wer ihr Geld schicken muss. Bis 0069 lag der Wero-Kontakt im Klartext in `prepayment_plan.wero_id`, lesbar für die ganze Crew und in jeder Mail.
 
-- **Speicher:** `trip_payment_details` mit `purpose = 'prepayment'`, verschlüsselt, kein Direktzugriff für Eingeloggte (`lib/payments/prepayment.ts`). Die Freigabe nach der Abrechnung ist eine eigene Zeile (`'settlement'`) mit eigenem Verschlüsselungskontext.
-- **Eintragen:** nur, wer selbst vorstreckt (Plan: `advancer_person_id`, sonst Original-Skipper; weitere Zahlung: `payee_person_id`), auf der Seite „Anzahlungen“. Der Skipper kann nichts für andere eintragen, sonst ließe sich das Geld umleiten.
-- **Sehen:** Mitglieder mit offenem Anteil, geprüft bei jedem Aufklappen (`loadPrepaymentInfo` → `prepaymentInfoFor`). Skipper und Admin ohne eigenen offenen Anteil nicht. Keine Freigabe mit Namen: einen Anteil kann sich kein Crewmitglied selbst anlegen. ⚠️ Grenze: Skipper und Admin legen Anteile fest und können sich damit selbst einen geben.
-- **Betrag:** beim Plan die früheste offene Rate aus `netPersonRates`, sonst der offene Rest.
-- **Löschen:** etwa zwei Tage, nachdem nichts mehr offen ist, spätestens 30 Tage nach Törnende; dazu selbst, bei Austritt, Konto- und Törnlöschung (`lib/payments/retention.ts`).
-- **Nicht doppelt tippen:** das Freigabeformular nach der Abrechnung übernimmt die Angaben, solange sie noch gespeichert sind (`loadOwnPaymentDetails`).
-- **0069 leert `wero_id`.** SQL kann nicht verschlüsseln, der Schlüssel liegt nur in der App: vorhandene Kontakte werden einmal neu eingetragen.
+- **Speicher:** `trip_payment_details` mit `purpose = 'prepayment'`, verschlüsselt, kein Direktzugriff für Eingeloggte (`lib/payments/prepayment.ts`). Die Freigabe nach der Abrechnung ist eine eigene Zeile (`'settlement'`) mit eigenem Verschlüsselungskontext, sonst gelten dieselben Regeln und dasselbe Formular (`components/payment-release.tsx`).
+- **Eintragen und freigeben:** nur die Person selbst, der jemand einen Anteil schuldet, auf der Seite „Anzahlungen“. Sie hakt Personen mit Betrag an. Neue Zahlende brauchen eine neue Freigabe, Personen ohne Login bekommen keine.
+- **Sehen:** Freigabe UND offener Anteil, geprüft bei jedem Aufklappen (`loadPrepaymentInfo` → `prepaymentInfoFor`). Ein Anteil allein genügt nicht: Skipper und Admin könnten sich sonst selbst einen Cent zuteilen und mitlesen.
+- **Betrag:** beim Plan die früheste offene Rate aus `netPersonRates`, sonst der offene Rest; schon Gemeldetes ist abgezogen.
+- **Löschen:** etwa zwei Tage, nachdem abgerechnet ist und niemand der Person mehr etwas schuldet, spätestens 30 Tage nach Törnende; dazu selbst, bei Austritt, Konto- und Törnlöschung (`lib/payments/retention.ts`). Bis zur Abrechnung bleiben sie gespeichert, damit das Freigabeformular danach ausgefüllt ist (`loadOwnPaymentDetails`).
+- **0069 leert `wero_id`**, ein Trigger hält die Spalte leer (die alte App schriebe sie bis zum Deploy weiter). SQL kann nicht verschlüsseln, der Schlüssel liegt nur in der App: vorhandene Kontakte werden einmal neu eingetragen. Betroffene vorher zählen: `SELECT count(*) FROM prepayment_plan WHERE wero_id IS NOT NULL;`
 - `prepayment_tranches.wero_request_link` ist unbenutzt. Wero hat keine öffentliche Schnittstelle für Zahlungslinks.
 
 ## Sichtbarkeit

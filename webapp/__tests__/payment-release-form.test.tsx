@@ -7,7 +7,7 @@ vi.mock("@/lib/actions/payment-details", () => ({
   loadOwnPaymentDetails: vi.fn(async () => ({ wero: "+4915112345678", iban: "", account_holder: "", paypal: "" })),
 }));
 
-import { PaymentRelease } from "@/app/trips/[id]/debts/payment-release";
+import { PaymentRelease } from "@/components/payment-release";
 import { extendPaymentRelease } from "@/lib/actions/payment-details";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,7 +42,7 @@ it("neu Dazugekommene werden einzeln freigegeben, Personen ohne Login gar nicht"
   expect(box.textContent).toContain("wurde etwas geändert");
   expect(button("Für Opa")).toBeUndefined();
   await click(button("Für Clara freigeben"));
-  expect(extendPaymentRelease).toHaveBeenCalledWith("t", ["clara"]);
+  expect(extendPaymentRelease).toHaveBeenCalledWith("t", ["clara"], "settlement");
 });
 
 it("wer kein Geld bekommt, sieht nichts", async () => {

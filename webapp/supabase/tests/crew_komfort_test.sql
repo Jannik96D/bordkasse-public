@@ -1,7 +1,7 @@
 -- 0069: Zahlungsdaten sind nur für die Service-Role lesbar, nie Klartext, und
 -- verschwinden mit Konto, Mitgliedschaft und Törn; deleted_pool kennt drei Töpfe.
 BEGIN;
-SELECT plan(13);
+SELECT plan(14);
 
 INSERT INTO persons(id, display_name)
   SELECT ('69690000-0000-4000-8000-00000000000' || n)::uuid, 'P' || n FROM generate_series(1, 3) n;
@@ -31,6 +31,8 @@ SELECT is((SELECT count(*) FROM pg_publication_tables WHERE tablename = 'trip_pa
 SELECT throws_ok($$UPDATE trip_payment_details SET purpose = 'x'$$, '23514', NULL, 'nur die zwei bekannten Zwecke');
 SELECT throws_ok($$UPDATE trip_payment_details SET sealed = 'DE89370400440532013000'$$, '23514', NULL, 'Klartext wird abgelehnt');
 
+INSERT INTO prepayment_plan(trip_id, split_method, total_amount, wero_id) VALUES ('69690000-0000-4000-8000-000000000010', 'gleichmaessig', 10, '+4915112345678');
+SELECT is((SELECT wero_id FROM prepayment_plan WHERE trip_id = '69690000-0000-4000-8000-000000000010'), NULL, 'Klartext-Kontakt landet nie im Plan');
 SELECT is(admin_delete_person_data('69690000-0000-4000-8000-000000000001'), 'ok', 'Konto gelöscht');
 SELECT is(pg_temp.left_for(1), 0::bigint, 'Kontolöschung nimmt sie mit, auch wenn die Mitgliedschaft bleibt');
 DELETE FROM trip_members WHERE person_id = '69690000-0000-4000-8000-000000000003' AND trip_id = '69690000-0000-4000-8000-000000000010';

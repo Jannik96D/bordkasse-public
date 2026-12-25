@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 import {
-  deletePaymentDetails, extendPaymentRelease, loadOwnPaymentDetails, releasePaymentDetails, type OwnDetails, type ReleaseState,
+  deletePaymentDetails, extendPaymentRelease, loadOwnPaymentDetails, releasePaymentDetails, type OwnDetails, type PaymentPurpose, type ReleaseState,
 } from "@/lib/actions/payment-details";
 import { PaymentFields, usePaymentFields } from "@/components/payment-fields";
 import { useConfirm } from "@/components/confirm-dialog";
@@ -11,7 +11,10 @@ import { cn, formatEuro } from "@/lib/utils";
 
 type Payer = { id: string; name: string; amount: number; hasLogin: boolean };
 
-const DELETED_WHEN = "wenige Tage nachdem alle gezahlt haben, spätestens nach 90 Tagen";
+const DELETED_WHEN: Record<PaymentPurpose, string> = {
+  prepayment: "wenige Tage nachdem abgerechnet ist und alle gezahlt haben, spätestens 30 Tage nach dem Ende",
+  settlement: "wenige Tage nachdem alle gezahlt haben, spätestens nach 90 Tagen",
+};
 
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} und ${names.at(-1)}`;
@@ -20,14 +23,16 @@ const box = "mb-4 rounded-md border border-rule bg-paper-soft p-3 text-sm";
 const secondary =
   "min-h-touch rounded-md border border-primary px-4 font-medium text-primary hover:bg-primary hover:text-paper disabled:opacity-60";
 
-/** Für Personen, die nach der Abrechnung Geld bekommen: eigene Zahlungsdaten freigeben. */
+/** Für Personen, die Geld bekommen (vorgestreckt oder nach der Abrechnung): eigene Zahlungsdaten freigeben. */
 export function PaymentRelease({
   tripId,
+  purpose = "settlement",
   payers: all,
   releasedTo,
   changed = false,
 }: {
   tripId: string;
+  purpose?: PaymentPurpose;
   /** Wer mir gerade Geld schuldet. */
   payers: Payer[];
   /** Für wen schon freigegeben ist; null = noch nichts eingetragen. */
@@ -65,7 +70,7 @@ export function PaymentRelease({
         {noLoginHint}
         {payers.length > 0 && changedHint}
         {payers.length === 0 ? null : open ? (
-          <ReleaseForm tripId={tripId} payers={payers} defaults={defaults} onClose={() => setOpen(false)} />
+          <ReleaseForm tripId={tripId} purpose={purpose} payers={payers} defaults={defaults} onClose={() => setOpen(false)} />
         ) : (
           <button type="button" disabled={pending}
             // Vor dem Törn schon eingetragen? Dann nicht noch einmal tippen lassen.
@@ -98,16 +103,16 @@ export function PaymentRelease({
         {seeing.length > 0 ? (
           <>
             Deine Zahlungsdaten sind für <strong>{list(seeing.map((p) => p.name))}</strong> freigegeben. Sie werden
-            gelöscht, {DELETED_WHEN}.
+            gelöscht, {DELETED_WHEN[purpose]}.
           </>
         ) : (
-          `Von denen, für die du deine Zahlungsdaten freigegeben hast, schuldet dir niemand mehr etwas. Sie werden gelöscht, ${DELETED_WHEN}.`
+          `Von denen, für die du deine Zahlungsdaten freigegeben hast, schuldet dir niemand mehr etwas. Sie werden gelöscht, ${DELETED_WHEN[purpose]}.`
         )}
       </p>
       {noLoginHint}
       {added.length > 0 && (
         <>
-          <p className="mt-2">Neu dazugekommen. Gib die Daten nur frei, wenn die Schuld stimmt:</p>
+          <p className="mt-2">Neu dazugekommen. Gib die Daten nur frei, wenn {purpose === "prepayment" ? "der Anteil" : "die Schuld"} stimmt:</p>
           {changedHint}
         </>
       )}
@@ -117,7 +122,7 @@ export function PaymentRelease({
             key={p.id}
             type="button"
             disabled={pending}
-            onClick={() => run(() => extendPaymentRelease(tripId, [p.id]), "Freigegeben.")}
+            onClick={() => run(() => extendPaymentRelease(tripId, [p.id], purpose), "Freigegeben.")}
             className={secondary}
           >
             Für {p.name} freigeben ({formatEuro(p.amount)})
@@ -133,7 +138,7 @@ export function PaymentRelease({
               confirmLabel: "Löschen",
               danger: true,
             });
-            if (ok) run(() => deletePaymentDetails(tripId), "Zahlungsdaten gelöscht.");
+            if (ok) run(() => deletePaymentDetails(tripId, purpose), "Zahlungsdaten gelöscht.");
           }}
           className="min-h-touch rounded-md px-3 font-medium text-ink-soft underline underline-offset-2 hover:text-danger disabled:opacity-60"
         >
@@ -148,8 +153,8 @@ export function PaymentRelease({
 const initial: ReleaseState = { status: "idle" };
 
 function ReleaseForm({
-  tripId, payers, defaults, onClose,
-}: { tripId: string; payers: Payer[]; defaults: OwnDetails | null; onClose: () => void }) {
+  tripId, purpose, payers, defaults, onClose,
+}: { tripId: string; purpose: PaymentPurpose; payers: Payer[]; defaults: OwnDetails | null; onClose: () => void }) {
   const [state, formAction, pending] = useActionState(releasePaymentDetails, initial);
   const fields = usePaymentFields(defaults);
   const [chosen, setChosen] = useState(() => payers.map((p) => p.id));
@@ -158,6 +163,7 @@ function ReleaseForm({
   return (
     <form action={formAction} className="mt-3 space-y-3 border-t border-rule pt-3">
       <input type="hidden" name="trip_id" value={tripId} />
+      <input type="hidden" name="purpose" value={purpose} />
       <fieldset>
         <legend className="font-medium">Wer soll sie sehen?</legend>
         {payers.map((p) => (
@@ -176,9 +182,9 @@ function ReleaseForm({
         ))}
       </fieldset>
       <p className="text-ink-soft">
-        Ein Weg genügt. Die Daten werden verschlüsselt gespeichert und gelöscht, {DELETED_WHEN}.
+        Ein Weg genügt. Die Daten werden verschlüsselt gespeichert und gelöscht, {DELETED_WHEN[purpose]}.
       </p>
-      {defaults && <p className="text-ink-soft">Übernommen aus deinen Angaben vor dem Törn. Stimmt das noch?</p>}
+      {defaults && purpose === "settlement" && <p className="text-ink-soft">Übernommen aus deinen Angaben vor dem Törn. Stimmt das noch?</p>}
       <PaymentFields {...fields} state={state} />
       <div className="flex flex-wrap gap-2">
         <button

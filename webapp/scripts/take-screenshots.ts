@@ -470,7 +470,7 @@ async function main() {
   // (nur via setState nach erfolgreichem Server-Save) — und ein Click
   // hier sendet sonst das ganze Plan-Payload nochmal an den Server. Step 1
   // erklärt das Konzept ohnehin am besten: Aufteilungs-Methode, Kojen,
-  // Vorstrecker, Wero-ID. Wir scrollen zur Kojen-Sektion, weil das der
+  // Vorstrecker. Wir scrollen zur Kojen-Sektion, weil das der
   // visuell interessanteste Teil ist.
   await page.evaluate(() => {
     const h = Array.from(document.querySelectorAll("label, h2, h3")).find((el) =>
@@ -496,6 +496,13 @@ async function main() {
   });
   await page.waitForTimeout(400);
   await shot(page, "16-anzahlung-matrix");
+
+  // Damit die Crew-Ansicht (17) „So zahlst du an Anna“ zeigt. Braucht wie
+  // 21-zahlungsdaten PAYMENT_DETAILS_KEY in der Umgebung des Servers.
+  await page.getByRole("button", { name: "Zahlungsdaten freigeben" }).click();
+  await page.locator("#pay-wero").fill("0151 12345678");
+  await page.getByRole("button", { name: /^Für .+ freigeben$/ }).click();
+  await page.getByText("Deine Zahlungsdaten sind für").waitFor({ timeout: 15_000 });
 
   console.log("→ Weitere Zahlungen (Karte „Flüge“, Skipper-Sicht)");
   await page.evaluate(() => {

@@ -28,7 +28,7 @@ für unseren Törn {{trip_name}}:
 
   Betrag: {{amount}} €
   Fällig: {{due_date}}
-  Wohin:  steht in der App unter „Anzahlungen“
+  Wohin:  steht in der App unter „Anzahlungen“, sonst frag kurz nach
   Verwendungszweck: Anzahlung {{trip_name}} {{tranche_label}}
 
 Danke! 🙏 ⛵`;
@@ -45,7 +45,7 @@ für unsere${vocab.trip === "Reise" ? "" : "n"} ${vocab.trip} {{trip_name}}:
 
   Betrag: {{amount}} €
   Fällig: {{due_date}}
-  Wohin:  steht in der App unter „Anzahlungen“
+  Wohin:  steht in der App unter „Anzahlungen“, sonst frag kurz nach
   Verwendungszweck: Anzahlung {{trip_name}} {{tranche_label}}
 
 Danke! 🙏 ⛵`;

@@ -8,12 +8,14 @@ export function renderPaymentReleaseMail(p: {
   ownerName: string;
   tripName: string;
   appUrl: string;
+  purpose?: "prepayment" | "settlement";
   tripType: "sailing" | "other";
 }): { subject: string; html: string; text: string } {
   const owner = cleanLine(p.ownerName);
   const tripName = cleanLine(p.tripName);
   const subject = `${owner}: Zahlungsdaten für ${tripName}`;
-  const intro = `${owner} hat dir für die Abrechnung von „${tripName}“ Zahlungsdaten freigegeben. In der App siehst du unter „Schulden“, wohin du überweist.`;
+  const before = p.purpose === "prepayment";
+  const intro = `${owner} hat dir ${before ? "für deinen Anteil an" : "für die Abrechnung von"} „${tripName}“ Zahlungsdaten freigegeben. In der App siehst du unter „${before ? "Anzahlungen" : "Schulden"}“, wohin du überweist.`;
   const hint = `Aus Sicherheitsgründen stehen die Daten nur in der App und werden dort wieder gelöscht. Überweise am besten bald. Eine Mail, die im Namen der ${tripVocab(p.tripType).kitty} direkt eine IBAN nennt, ist nicht von uns.`;
   const body = `
             <tr>

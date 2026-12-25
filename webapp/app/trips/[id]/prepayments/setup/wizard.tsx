@@ -502,7 +502,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
 
           <p className="text-sm text-ink-soft">
             Wohin das Geld gehen soll (Wero, IBAN oder PayPal), trägt die vorstreckende Person selbst unter
-            „Anzahlungen“ ein. Sehen kann es nur, wer noch einen Anteil schuldet.
+            „Anzahlungen“ ein. Sie wählt aus, wer es sehen darf.
           </p>
 
           <details className="text-sm">
