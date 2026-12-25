@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
+
+// So lange warten wir nach „Aktualisieren" auf den Wechsel, dann lädt die Seite
+// selbst neu.
+export const UPDATE_RELOAD_MS = 3000;
 
 /**
  * Registriert den Service Worker für Offline-Caching der App-Shell und
@@ -12,6 +16,8 @@ import { RefreshCw } from "lucide-react";
  */
 export function ServiceWorkerRegister() {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const updateRequested = useRef(false);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -75,9 +81,9 @@ export function ServiceWorkerRegister() {
 
     // Reload erst, wenn der NEUE Worker tatsächlich übernimmt (nach Klick auf
     // "Aktualisieren" → SKIP_WAITING). Der hadController-Guard verhindert den
-    // störenden Reload beim Erst-Install.
+    // störenden Reload beim Erst-Install; nach einem Klick gilt er nicht.
     const onControllerChange = () => {
-      if (!hadController || refreshing) return;
+      if ((!hadController && !updateRequested.current) || refreshing) return;
       refreshing = true;
       window.location.reload();
     };
@@ -89,17 +95,34 @@ export function ServiceWorkerRegister() {
     };
   }, []);
 
+  // Der Browser meldet den Wechsel nicht immer: Solange der alte Worker noch
+  // eine Anfrage bearbeitet, wartet der neue weiter, und ein schon ersetzter
+  // Worker reagiert gar nicht. Der Knopf bliebe dann wirkungslos. Der Reload
+  // beendet offene Anfragen der Seite, danach übernimmt der neue Worker.
+  useEffect(() => {
+    if (!updating) return;
+    const timer = setTimeout(() => window.location.reload(), UPDATE_RELOAD_MS);
+    return () => clearTimeout(timer);
+  }, [updating]);
+
+  function applyUpdate() {
+    updateRequested.current = true;
+    setUpdating(true);
+    waitingWorker?.postMessage({ type: "SKIP_WAITING" });
+  }
+
   if (!waitingWorker) return null;
 
   return (
     <div className="fixed inset-x-0 bottom-20 z-50 mx-auto flex max-w-sm items-center justify-between gap-3 rounded-md border border-primary bg-paper px-4 py-3 text-sm shadow-lg">
-      <span>Neue Version verfügbar.</span>
+      <span role="status">{updating ? "Wird aktualisiert …" : "Neue Version verfügbar."}</span>
       <button
         type="button"
-        onClick={() => waitingWorker.postMessage({ type: "SKIP_WAITING" })}
-        className="flex items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-medium text-paper hover:bg-navy-dark"
+        onClick={applyUpdate}
+        disabled={updating}
+        className="flex min-h-touch items-center gap-1 rounded bg-primary px-3 py-1.5 text-xs font-medium text-paper hover:bg-navy-dark disabled:opacity-60"
       >
-        <RefreshCw className="h-3 w-3" />
+        <RefreshCw className={`h-3 w-3${updating ? " animate-spin" : ""}`} aria-hidden="true" />
         Aktualisieren
       </button>
     </div>
