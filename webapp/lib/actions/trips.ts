@@ -14,6 +14,7 @@ import { isSupportedCurrency } from "@/lib/rates/currencies";
 import { dbErr } from "@/lib/errors";
 import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
 import { getItemPotBalances } from "@/lib/queries/prepayment-items";
+import { getSurpluses } from "@/lib/queries/surplus";
 
 const TripSchema = z
   .object({
@@ -431,8 +432,21 @@ export async function purgeTripNow(tripId: string, force: boolean): Promise<Purg
     let poolOpen: boolean;
     let itemsOpen: boolean;
     try {
-      const [pool, items] = await Promise.all([getPrepaymentPoolBalances(tripId), getItemPotBalances(tripId)]);
-      poolOpen = pool.some((b) => Math.abs(b.balance) > 0.005);
+      const [pool, items, surpluses] = await Promise.all([
+        getPrepaymentPoolBalances(tripId),
+        getItemPotBalances(tripId),
+        getSurpluses(tripId),
+      ]);
+      // Ein in die Bordkasse übernommener Überschuss (v_surplus) ist nicht offen:
+      // ihn deckt die Schuldenprüfung in purge_trip_data ab.
+      for (const s of surpluses) {
+        if (s.item_id === null) continue;
+        items.set(s.person_id, (items.get(s.person_id) ?? 0) - s.amount);
+        items.set(s.advancer_id, (items.get(s.advancer_id) ?? 0) + s.amount);
+      }
+      const planSurplus = (id: string) =>
+        surpluses.filter((s) => s.item_id === null && s.person_id === id).reduce((sum, s) => sum + s.amount, 0);
+      poolOpen = pool.some((b) => Math.abs(b.balance - planSurplus(b.person_id)) > 0.005);
       itemsOpen = [...items.values()].some((v) => Math.abs(v) > 0.005);
     } catch (e) {
       console.error("[bordkasse:purge]", e instanceof Error ? e.message : "unbekannt");

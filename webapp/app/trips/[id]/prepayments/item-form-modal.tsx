@@ -94,6 +94,11 @@ export function ItemFormModal({
     amounts: Object.fromEntries(
       (item?.cells ?? []).filter((c) => c.soll > 0.005).map((c) => [c.person_id, formatAmount(c.soll)]),
     ),
+    // Neu: alle. Bearbeiten: wer ein Soll hat — später Dazugekommene sind
+    // nicht automatisch dabei.
+    participants: item
+      ? item.cells.filter((c) => c.soll > 0.005).map((c) => c.person_id)
+      : members.map((m) => m.id),
     redistribute: false,
     sortOrder: item?.sort_order ?? nextSortOrder,
   }));
@@ -293,9 +298,46 @@ export function ItemFormModal({
           </p>
         </fieldset>
 
+        {state.splitType !== "individuell" && (
+          <fieldset
+            className="rounded-md border border-rule p-3 text-sm"
+            disabled={distributionLocked}
+            aria-describedby="item-participants-hint"
+          >
+            <legend className="px-1 text-ink-soft">Wer ist dabei?</legend>
+            <p id="item-participants-hint" className="mb-1 text-xs text-ink-soft">
+              Wer z. B. den Flug selbst bucht, bitte abwählen.
+            </p>
+            <ul>
+              {members.map((m) => (
+                <li key={m.id}>
+                  <label className="flex min-h-[44px] items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={state.participants.includes(m.id)}
+                      aria-invalid={invalid("participant_ids")}
+                      onChange={(e) =>
+                        set(
+                          "participants",
+                          e.target.checked
+                            ? [...state.participants, m.id]
+                            : state.participants.filter((id) => id !== m.id),
+                        )
+                      }
+                      className="h-5 w-5 accent-primary"
+                    />
+                    <span className="min-w-0 truncate">{m.display_name}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </fieldset>
+        )}
+
         {state.splitType === "individuell" && (
           <fieldset className="rounded-md border border-rule p-3 text-sm" disabled={distributionLocked}>
             <legend className="px-1 text-ink-soft">Einzelbeträge</legend>
+            <p className="mb-2 text-xs text-ink-soft">Wer nicht dabei ist: Feld leer lassen.</p>
             <ul className="space-y-2">
               {members.map((m) => (
                 <li key={m.id} className="flex items-center justify-between gap-3">
@@ -342,9 +384,7 @@ export function ItemFormModal({
             <span>
               <span className="font-medium">Soll neu verteilen</span>
               <span className="mt-0.5 block text-xs text-ink-soft">
-                Rechnet das Soll aus der aktuellen {vocab.crew} neu. Sinnvoll nach einem Crewwechsel oder wenn Personen
-                dazugekommen oder weggefallen sind. Ohne Haken bleibt das gespeicherte Soll unverändert, wenn du nur
-                Bezeichnung, Kategorie oder Fälligkeit änderst.
+                Rechnet das Soll der ausgewählten Personen neu, z. B. nach geänderten Anwesenheitstagen.
               </span>
             </span>
           </label>

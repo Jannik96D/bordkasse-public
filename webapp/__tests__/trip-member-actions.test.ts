@@ -91,7 +91,7 @@ function makeTripMemberSupabase(opts: {
     };
     return b;
   };
-  return { supabase: { from: (table: string) => make(table) }, calls };
+  return { supabase: { from: (table: string) => make(table), rpc: () => Promise.resolve({ data: null, error: null }) }, calls };
 }
 
 function hasEqCall(calls: Call[], table: string, col: string, val: unknown): boolean {
@@ -155,7 +155,7 @@ describe("removeMember — trip_id-Filter + transaction_participants-Check (Fund
     expect(res.ok).toBe(true);
   });
 
-  it("räumt verwaiste prepayment_obligations UND settled_debts der entfernten Person auf (Fund E, PR 9b)", async () => {
+  it("räumt verwaiste prepayment_obligations der entfernten Person auf, aber keine abgehakten Zahlungen (Fund E, PR 9b)", async () => {
     // personHasBookingTrace deckt nur transactions/transaction_participants
     // ab — ein Anzahlungs-Soll (prepayment_obligations) oder ein altes
     // Schulden-Häkchen (settled_debts, referenziert die Person direkt ohne
@@ -177,17 +177,8 @@ describe("removeMember — trip_id-Filter + transaction_participants-Check (Fund
     ).toBe(true);
     expect(hasEqCall(calls, "prepayment_obligations", "trip_id", TRIP_ID)).toBe(true);
     expect(hasEqCall(calls, "prepayment_obligations", "person_id", PERSON_ID)).toBe(true);
-    expect(calls.some((c) => c.table === "settled_debts" && c.method === "delete")).toBe(true);
-    expect(hasEqCall(calls, "settled_debts", "trip_id", TRIP_ID)).toBe(true);
-    expect(
-      calls.some(
-        (c) =>
-          c.table === "settled_debts" &&
-          c.method === "or" &&
-          typeof c.args[0] === "string" &&
-          (c.args[0] as string).includes(PERSON_ID),
-      ),
-    ).toBe(true);
+    // 0068: abgehakte Zahlungen sind Geld und werden nie mitgelöscht.
+    expect(calls.some((c) => c.table === "settled_debts" && c.method === "delete")).toBe(false);
   });
 
   it("blockt das Entfernen, solange die Person ein offenes Anzahlungs-Soll hat (Grill-Review-Fix, PR 9b)", async () => {
@@ -337,7 +328,7 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       b.then = (onFulfilled: (v: unknown) => unknown) => Promise.resolve(consume(table)).then(onFulfilled);
       return b;
     };
-    return { from: (table: string) => make(table) };
+    return { from: (table: string) => make(table), rpc: () => Promise.resolve({ data: null, error: null }) };
   }
 
   function updateMemberFormData(): FormData {

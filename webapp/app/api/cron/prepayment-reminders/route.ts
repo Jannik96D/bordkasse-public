@@ -1,3 +1,4 @@
+import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyCronAuth } from "@/lib/auth/cron-auth";
@@ -130,11 +131,12 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
   const [
     { data: trips },
     { data: plans },
-    { data: obligations },
-    { data: payments },
-    { data: pendingRows },
+    { data: obligations, error: obligationsErr },
+    { data: payments, error: paymentsErr },
+    { data: pendingRows, error: pendingErr },
     { data: charterExpenses },
-    { data: logRows },
+    { data: logRows, error: logRowsErr },
+    { data: allTranches, error: allTranchesErr },
   ] = await Promise.all([
     supabase.from("trips").select("id, name, skipper_id, end_date").in("id", tripIds),
     supabase
@@ -151,7 +153,7 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
       .in("trip_id", tripIds),
     supabase
       .from("v_prepayment_pending")
-      .select("trip_id, tranche_id, person_id")
+      .select("trip_id, tranche_id, person_id, amount")
       .in("trip_id", tripIds),
     supabase
       .from("transactions")
@@ -164,7 +166,19 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
       .from("prepayment_reminder_log")
       .select("tranche_id, person_id, reminder_type")
       .in("tranche_id", trancheIds),
+    // ALLE Raten der Törns (nicht nur die im Fenster) — für die Verrechnung.
+    supabase
+      .from("prepayment_tranches")
+      .select("id, trip_id, due_date, percent")
+      .in("trip_id", tripIds)
+      .order("sort_order"),
   ]);
+  // Ohne vollständige Daten lieber nicht mahnen (sonst gilt alles als unbezahlt).
+  const loadErr = allTranchesErr ?? obligationsErr ?? paymentsErr ?? pendingErr ?? logRowsErr;
+  if (loadErr) {
+    console.error("[bordkasse:cron] tranche data query failed:", loadErr.message);
+    return { error: "Tranchen-Daten konnten nicht geladen werden" };
+  }
 
   const tripById = new Map(
     (trips ?? []).map((t) => [t.id, t as { id: string; name: string; skipper_id: string; end_date: string }]),
@@ -193,9 +207,12 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
   // bestätigt. Wir wollen die Person NICHT erneut mahnen — sie sieht in der
   // App ⏳ pending und wartet auf den Vorstrecker.
   const pendingByTranchePerson = new Set<string>();
+  const pendingAmountByTranchePerson = new Map<string, number>();
   for (const r of pendingRows ?? []) {
     if (r.tranche_id && r.person_id) {
-      pendingByTranchePerson.add(`${r.tranche_id}::${r.person_id}`);
+      const key = `${r.tranche_id}::${r.person_id}`;
+      pendingByTranchePerson.add(key);
+      pendingAmountByTranchePerson.set(key, (pendingAmountByTranchePerson.get(key) ?? 0) + Number(r.amount));
     }
   }
 
@@ -236,7 +253,7 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
       // INSGESAMT noch etwas schuldet (Überzahlung einer Tranche deckt eine
       // andere) — sonst Mahnung trotz summenmäßig vollständig beglichenem Charter.
       const sollTotal = Number(plan.total_amount);
-      const paidTotal = tranches
+      const paidTotal = (allTranches ?? [])
         .filter((x) => x.trip_id === t.trip_id)
         .reduce((s, x) => s + (paidToAgencyByTranche.get(x.id) ?? 0), 0);
       const remainingTotal = sollTotal - paidTotal;
@@ -268,9 +285,14 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
       for (const personId of tripPersons) {
         const totalSoll = sollByTripPerson.get(`${t.trip_id}::${personId}`) ?? 0;
         if (totalSoll <= 0) continue;
-        const trancheSoll = (totalSoll * Number(t.percent)) / 100;
-        const paid = paidByTranchePerson.get(`${t.id}::${personId}`) ?? 0;
-        if (trancheSoll - paid <= FLOAT_TOL) continue;
+        const net = netPersonRates(
+          totalSoll,
+          (allTranches ?? []).filter((x) => x.trip_id === t.trip_id),
+          (tid) => paidByTranchePerson.get(`${tid}::${personId}`) ?? 0,
+          (tid) => pendingAmountByTranchePerson.get(`${tid}::${personId}`) ?? 0,
+        ).get(t.id);
+        // Bezahlt oder (auch über eine andere Rate) gemeldet → nichts anzumahnen.
+        if (!net || net.unreported <= FLOAT_TOL) continue;
         // Pending = Person hat selbst gemeldet → keinen Reminder mehr.
         if (pendingByTranchePerson.has(`${t.id}::${personId}`)) continue;
         const key = `${t.id}::${personId}::crew_3d`;
@@ -282,7 +304,7 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
           type: "crew_3d",
           trancheLabel: t.label,
           tripName: trip.name,
-          amount: trancheSoll - paid,
+          amount: net.unreported,
           dueDate: t.due_date,
         });
       }

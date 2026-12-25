@@ -58,7 +58,14 @@ const SETTLEMENT_MAIL_TIMEOUTS = { connectionTimeoutMs: 15_000, greetingTimeoutM
  * nachgesehen, ob in diesem Fenster etwas passiert ist (siehe
  * `remarkIfChangedDuringSend`).
  */
-const BALANCE_AUDIT_TABLES = ["transactions", "trip_members", "prepayment_item_obligations"];
+const BALANCE_AUDIT_TABLES = [
+  "transactions",
+  "trip_members",
+  "prepayment_item_obligations",
+  // Soll-Änderungen verschieben über v_surplus die Bordkasse.
+  "prepayment_plan",
+  "prepayment_items",
+];
 
 /**
  * Referenzpunkt VOR dem Lesen der Bilanz: der jüngste saldorelevante

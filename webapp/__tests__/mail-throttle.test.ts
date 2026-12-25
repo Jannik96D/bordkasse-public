@@ -48,6 +48,22 @@ beforeEach(() => {
   vi.mocked(sendInvitationMagicLink).mockResolvedValue({ ok: true } as never);
 });
 
+// Wie die echte RPC: bucht nur, solange die Schuld noch offen ist.
+function onSettle(fake: ReturnType<typeof createFakeSupabase>) {
+  let n = 0;
+  fake.onRpc("settle_debt", (a) => {
+    const rows = fake.tables.settled_debts;
+    if (rows.length > 0) return { data: [] };
+    const row = {
+      id: `aaaaaaaa-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+      trip_id: a.p_trip_id, from_person_id: a.p_from, to_person_id: a.p_to, amount: a.p_amount, applies: true,
+    };
+    rows.push(row);
+    return { data: [row] };
+  });
+}
+const settlementId = (fake: ReturnType<typeof createFakeSupabase>) => fake.rows("settled_debts")[0]?.id as string;
+
 describe("toggleDebtSettled — mailt nur beim Wechsel offen → bezahlt", () => {
   function setup() {
     const fake = createFakeSupabase({
@@ -64,7 +80,7 @@ describe("toggleDebtSettled — mailt nur beim Wechsel offen → bezahlt", () =>
       settled_debts: [],
       audit_log: [],
     });
-    fake.onRpc("simplify_debts", () => ({ data: [{ from_person_id: DEBTOR, to_person_id: CREDITOR, amount: 10 }] }));
+    onSettle(fake);
     // Benachrichtigungs-Limit: 10 pro Schlüssel (wie die echte Funktion, ein Fenster).
     const counts = new Map<string, number>();
     fake.onRpc("bump_login_rate_limit", (args) => {
@@ -99,9 +115,9 @@ describe("toggleDebtSettled — mailt nur beim Wechsel offen → bezahlt", () =>
   });
 
   it("nach Zurücknehmen und erneutem Setzen mailt der echte Wechsel wieder", async () => {
-    setup();
+    const fake = setup();
     await toggleDebtSettled(input);
-    await toggleDebtSettled({ ...input, settled: false });
+    await toggleDebtSettled({ ...input, settled: false, settlementId: settlementId(fake) });
     expect(mailsSent()).toBe(2); // Zurücknehmen mailt nicht
     await toggleDebtSettled(input);
     expect(mailsSent()).toBe(4);
@@ -119,7 +135,7 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
       settled_debts: [],
       audit_log: [],
     });
-    fake.onRpc("simplify_debts", () => ({ data: [{ from_person_id: DEBTOR, to_person_id: CREDITOR, amount: 10 }] }));
+    onSettle(fake);
     fake.onRpc("bump_login_rate_limit", () => ({ data: allow }));
     vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
     vi.mocked(requireMember).mockResolvedValue({ ok: true, personId: DEBTOR } as never);
@@ -152,7 +168,7 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
       settled_debts: [],
       audit_log: [],
     });
-    fake.onRpc("simplify_debts", () => ({ data: [{ from_person_id: DEBTOR, to_person_id: CREDITOR, amount: 10 }] }));
+    onSettle(fake);
     let n = 0;
     fake.onRpc("bump_login_rate_limit", (args) => ({ data: ++n <= Number(args.p_max) }));
     vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
@@ -160,7 +176,7 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
     vi.mocked(isAdmin).mockResolvedValue(false);
     for (let i = 0; i < 12; i++) {
       await toggleDebtSettled(input);
-      await toggleDebtSettled({ ...input, settled: false });
+      await toggleDebtSettled({ ...input, settled: false, settlementId: settlementId(fake) });
     }
     const sent = vi.mocked(sendMails).mock.calls.length;
     expect(sent).toBe(10);
@@ -196,7 +212,7 @@ describe("submitSelfPayment — Idempotency-Key", () => {
     const a = await submitSelfPayment({ status: "idle" }, form(KEY));
     const b = await submitSelfPayment({ status: "idle" }, form(KEY));
     expect(a).toEqual({ status: "ok" });
-    expect(b).toEqual({ status: "ok" });
+    expect(b).toEqual({ status: "ok", duplicate: true });
     expect(fake.rows("transactions")).toHaveLength(1);
     expect(sendPaymentPendingMail).toHaveBeenCalledTimes(1);
   });

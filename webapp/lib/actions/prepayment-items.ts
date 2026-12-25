@@ -76,7 +76,7 @@ type DbError = { code?: string; message: string } | null;
 export type ItemActionState =
   | { status: "idle" }
   | { status: "ok"; itemId?: string; duplicate?: boolean }
-  | { status: "error"; message: string; field?: string };
+  | { status: "error"; message: string; field?: string; keyUsed?: boolean };
 
 const PG_UNIQUE_VIOLATION = "23505";
 const ITEM_FOREIGN_MSG = "Diese weitere Zahlung gehört nicht zu diesem Törn. Bitte Seite neu laden.";
@@ -95,16 +95,24 @@ async function isSameItemBooking(
   tripId: string,
   key: string,
   expect: { itemId: string; type: "credit" | "expense" },
-): Promise<boolean> {
+): Promise<"same" | "deleted" | "other"> {
   const { data, error } = await supabase
     .from("transactions")
-    .select("item_id, type")
+    .select("item_id, type, deleted_at")
     .eq("trip_id", tripId)
     .eq("idempotency_key", key)
     .maybeSingle();
-  if (error || !data) return false;
-  return data.item_id === expect.itemId && data.type === expect.type;
+  if (error || !data) return "other";
+  if (data.item_id !== expect.itemId || data.type !== expect.type) return "other";
+  return data.deleted_at ? "deleted" : "same";
 }
+
+/** Gelöschte/abgelehnte Buchung: Schlüssel verbraucht, nichts „schon erfasst". */
+const DELETED_RETRY = {
+  status: "error",
+  keyUsed: true,
+  message: "Der erste Versuch wurde inzwischen gelöscht oder abgelehnt. Bitte neu erfassen.",
+} as const;
 
 /**
  * Übersetzt die stabilen Fehlerschlüssel aus 0058/0059 (Message = Schlüssel,
@@ -390,18 +398,25 @@ export async function saveItem(_prev: ItemActionState, formData: FormData): Prom
   // unangetastet — auch ohne Anbieter-Zahlung. Sonst verteilte bei
   // gleichmäßig/zeitanteilig jedes Speichern still aus der AKTUELLEN Crew neu
   // (z. B. bekäme nach einem Crewwechsel auch der Nachrücker ein Soll).
-  const baseChanged =
-    !existing ||
-    input.redistribute ||
-    Math.round(existing.total_amount * 100) !== Math.round(input.total_amount * 100) ||
-    existing.split_type !== input.split_type;
-
   let oldObligations: ItemShare[] = [];
   if (existing) {
     const obl = await loadObligations(supabase, tripId, existing.id);
     if (!obl.ok) return { status: "error", message: obl.message };
     oldObligations = obl.rows;
   }
+
+  const participantIds = input.split_type === "individuell" ? undefined : input.participant_ids;
+  const holders = oldObligations.filter((o) => o.amount > 0).map((o) => o.personId);
+  const selectionChanged =
+    !!participantIds &&
+    (holders.length !== new Set(participantIds).size || holders.some((id) => !participantIds.includes(id)));
+
+  const baseChanged =
+    !existing ||
+    input.redistribute ||
+    selectionChanged ||
+    Math.round(existing.total_amount * 100) !== Math.round(input.total_amount * 100) ||
+    existing.split_type !== input.split_type;
 
   // Soll berechnen — bei individuell immer (Einzelbeträge vergleichen), bei
   // gleichmäßig/zeitanteilig nur, wenn ohnehin neu verteilt wird.
@@ -425,10 +440,15 @@ export async function saveItem(_prev: ItemActionState, formData: FormData): Prom
         .select("person_id, on_board_from, on_board_to")
         .eq("trip_id", tripId);
       if (membersRes.error) return { status: "error", message: dbErr(membersRes.error, "Mitglieder konnten nicht geladen werden.") };
-      members = (membersRes.data ?? []).map((m) => ({
+      const crew = (membersRes.data ?? []).map((m) => ({
         personId: m.person_id as string,
         days: daysBetween(m.on_board_from ?? trip.start_date, m.on_board_to ?? trip.end_date),
       }));
+      const selected = participantIds ? new Set(participantIds) : null;
+      if (selected && [...selected].some((id) => !crew.some((m) => m.personId === id))) {
+        return { status: "error", message: CROSS_TRIP_PERSON_MSG, field: "participant_ids" };
+      }
+      members = selected ? crew.filter((m) => selected.has(m.personId)) : crew;
     }
     const calc = calculateItemObligations(input.split_type, input.total_amount, members);
     if (!calc.ok) return { status: "error", message: calc.message, field: "total_amount" };
@@ -500,6 +520,24 @@ export async function saveItem(_prev: ItemActionState, formData: FormData): Prom
     sort_order: input.sort_order,
   };
   const obligationRows = shares.map((s) => ({ item_id: itemId, trip_id: tripId, person_id: s.personId, amount: s.amount }));
+  // Wer schon gezahlt hat, aber kein Soll mehr hat, braucht eine 0-€-Zeile —
+  // sonst wird der Mehrbetrag nicht verrechnet (v_surplus, 0068).
+  if (existing) {
+    const { data: paidRows, error: paidErr } = await supabase
+      .from("transactions")
+      .select("credit_from")
+      .eq("trip_id", tripId)
+      .eq("item_id", itemId)
+      .eq("type", "credit")
+      .is("deleted_at", null)
+      .not("confirmed_at", "is", null);
+    if (paidErr) return { status: "error", message: dbErr(paidErr, "Zahlungen konnten nicht geladen werden.") };
+    for (const id of new Set((paidRows ?? []).map((r) => r.credit_from as string | null))) {
+      if (id && !obligationRows.some((r) => r.person_id === id)) {
+        obligationRows.push({ item_id: itemId, trip_id: tripId, person_id: id, amount: 0 });
+      }
+    }
+  }
 
   // ── Writes ────────────────────────────────────────────────────────────
   if (!existing) {
@@ -653,8 +691,10 @@ export async function saveItem(_prev: ItemActionState, formData: FormData): Prom
   }
 
   // Ein Empfängerwechsel hängt credit_to um → v_balances ändert sich.
-  if (payeeChanged) await markPostSettlementChange(supabase, tripId);
-  revalidateItemPaths(tripId, { balance: payeeChanged });
+  // Das Soll wirkt über v_surplus auf Bordkasse und Schuldenplan.
+  const kittyAffected = payeeChanged || (!!existing && !keepObligations);
+  if (kittyAffected) await markPostSettlementChange(supabase, tripId);
+  revalidateItemPaths(tripId, { balance: kittyAffected });
   revalidatePath(`/trips/${tripId}/settings`);
   return { status: "ok", itemId };
 }
@@ -813,7 +853,9 @@ export async function recordItemPayment(_prev: ItemActionState, formData: FormDa
   }).select("id").single();
   if (error?.code === PG_UNIQUE_VIOLATION && idempotency_key) {
     // Retry desselben Submits — die Zahlung ist schon gebucht.
-    if (!(await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "credit" }))) {
+    const earlier = await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "credit" });
+    if (earlier === "deleted") return DELETED_RETRY;
+    if (earlier === "other") {
       return { status: "error", message: "Diese Zahlung wurde schon unter einer anderen Buchung gespeichert. Bitte Seite neu laden." };
     }
     // Retry nach gescheitertem Erledigen der Meldung → hier nachholen.
@@ -1018,7 +1060,9 @@ export async function submitItemSelfPayment(_prev: ItemActionState, formData: Fo
     .select("id")
     .single();
   if (error?.code === PG_UNIQUE_VIOLATION && idempotency_key) {
-    if (!(await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "credit" }))) {
+    const earlier = await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "credit" });
+    if (earlier === "deleted") return DELETED_RETRY;
+    if (earlier === "other") {
       return { status: "error", message: "Diese Meldung wurde schon unter einer anderen Buchung gespeichert. Bitte Seite neu laden." };
     }
     revalidateItemPaths(tripId);
@@ -1265,6 +1309,14 @@ export async function recordItemProviderPayment(
   if (!archivedCheck.ok) return { status: "error", message: archivedCheck.message };
 
   if (!(await itemBelongsToTrip(supabase, itemId, tripId))) return { status: "error", message: ITEM_FOREIGN_MSG };
+  // Zweiter Versuch nach abgerissener Antwort: vor der Summenprüfung erkennen.
+  const before = await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "expense" });
+  if (before === "deleted") return DELETED_RETRY;
+  if (before === "same") {
+    revalidateItemPaths(tripId, { balance: true });
+    return { status: "ok", itemId, duplicate: true };
+  }
+
   const loaded = await loadItem(supabase, tripId, itemId);
   if (!loaded.ok) return { status: "error", message: loaded.message };
   const item = loaded.item;
@@ -1327,7 +1379,9 @@ export async function recordItemProviderPayment(
     .select("id")
     .single();
   if (error?.code === PG_UNIQUE_VIOLATION && idempotency_key) {
-    if (!(await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "expense" }))) {
+    const earlier = await isSameItemBooking(supabase, tripId, idempotency_key, { itemId, type: "expense" });
+    if (earlier === "deleted") return DELETED_RETRY;
+    if (earlier === "other") {
       return { status: "error", message: "Diese Zahlung wurde schon unter einer anderen Buchung gespeichert. Bitte Seite neu laden." };
     }
     revalidateItemPaths(tripId, { balance: true });

@@ -332,7 +332,13 @@ function ItemCard({
       </div>
 
       <PaymentSummaryLine summary={summary} pendingCount={item.pendingPayments.length} />
-      <OverpaidNote amount={summary.overpaidTotal} />
+      <OverpaidNote
+        // Der eigene Mehrbetrag der vorstreckenden Person wird nicht verrechnet (v_surplus).
+        amount={item.cells
+          .filter((c) => c.person_id !== item.payee_person_id)
+          .reduce((sum, c) => sum + Math.max(0, c.paid - c.soll), 0)}
+        offsetWithKitty={vocab.kitty}
+      />
 
       <ProviderOpenBlock open={item.providerOpen} due={due} action={canRecord ? { onClick: onProvider } : null} />
 
@@ -431,6 +437,7 @@ function ItemSelfCard({
   readOnly: boolean;
   onReport: (cell: PrepaymentItemView["cells"][number]) => void;
 }) {
+  const vocab = useTripVocab();
   const mine = item.cells.find((c) => c.person_id === viewerId);
   if (!mine) return null;
   const open = Math.max(0, mine.soll - mine.paid);
@@ -486,7 +493,7 @@ function ItemSelfCard({
       )}
       {mine.status === "overpaid" && (
         <p role="note" className="mt-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger">
-          Du hast {formatEuro(mine.paid - mine.soll)} zu viel bezahlt. Sprich bitte mit {payeeName} über die Rückzahlung.
+          Du hast {formatEuro(mine.paid - mine.soll)} zu viel bezahlt. Der Mehrbetrag wird in der Bilanz mit der {vocab.kitty} verrechnet, du musst nichts tun.
         </p>
       )}
     </article>

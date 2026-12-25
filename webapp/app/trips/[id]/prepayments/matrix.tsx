@@ -1,6 +1,11 @@
 "use client";
 
+import { useToast } from "@/components/toast-provider";
+import { useSubmitKey } from "@/lib/prepayments/submit-key";
+import { NETWORK_ERROR_MESSAGE } from "@/lib/prepayments/item-ui";
+import { movedNote, netPersonRates } from "@/lib/prepayments/net-rates";
 import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { MessageCircle, RefreshCw, Sailboat, Wallet } from "lucide-react";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { Modal } from "@/components/modal";
@@ -83,6 +88,11 @@ interface MatrixCell {
   status: CellStatus;
   overdue: boolean;
   pending: PendingPayment | null;
+  /** Gemeldeter Betrag nach Verrechnung (`pending` ist die Meldung selbst). */
+  netPending: number;
+  ownPending: number;
+  /** Aus Überzahlung dazugekommen (+) bzw. an andere Raten abgegangen (−). */
+  moved: number;
 }
 
 export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan, tranches, cabins, members, obligations, payments, pending, paymentEntries = [], charterPaidByTranche, canEditPlan = false, readOnly = false, lastNotifiedLabel = null }: Props) {
@@ -111,20 +121,32 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
 
   const cabinById = useMemo(() => new Map(cabins.map((c) => [c.id, c])), [cabins]);
 
+  const toast = useToast();
   const today = todayIso();
 
-  const cellFor = (trancheId: string, personId: string, tranchePct: number): MatrixCell => {
-    const totalSoll = obligationByPerson.get(personId)?.total_amount ?? 0;
-    const soll = round2((totalSoll * tranchePct) / 100);
-    const paid = round2(paymentByKey.get(`${trancheId}::${personId}`) ?? 0);
-    const open = round2(soll - paid);
+  // Überzahlungen einer Rate werden mit den offenen Raten derselben Person verrechnet.
+  const nettedFor = (personId: string) =>
+    netPersonRates(
+      obligationByPerson.get(personId)?.total_amount ?? 0,
+      tranches,
+      (tid) => paymentByKey.get(`${tid}::${personId}`) ?? 0,
+      // Σ statt Map-Eintrag: es kann mehrere Meldungen je Rate geben.
+      (tid) => pending.filter((p) => p.tranche_id === tid && p.person_id === personId).reduce((s, p) => s + p.amount, 0),
+    );
+
+  const cellFor = (trancheId: string, personId: string): MatrixCell => {
+    const net = nettedFor(personId).get(trancheId)!;
+    const { soll, paid, open } = net;
     const tranche = tranches.find((t) => t.id === trancheId);
     const overdue = !!tranche && tranche.due_date < today && open > 0.005;
     const pendingEntry = pendingByKey.get(`${trancheId}::${personId}`) ?? null;
     let status: CellStatus = "open";
     if (paid > 0.005 && open <= 0.005) status = "paid";
     else if (paid > 0.005) status = "partial";
-    return { trancheId, personId, soll, paid, open, status, overdue, pending: pendingEntry };
+    return {
+      trancheId, personId, soll, paid, open, status, overdue, pending: pendingEntry,
+      netPending: net.pending, ownPending: net.ownPending, moved: net.moved,
+    };
   };
 
   function openPayment(cell: MatrixCell, personName: string) {
@@ -132,14 +154,17 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
     setPaymentModal({ trancheId: cell.trancheId, personId: cell.personId, personName });
   }
 
+  /** Weder bezahlt noch gemeldet — nur das wird eingefordert. */
+  const unreported = (c: MatrixCell) => Math.max(0, c.open - c.netPending);
+
   function bulkWhatsApp() {
     const persons = members
       .map((m) => {
         // Vorstreckende Person überspringen — sie ist Empfängerin, nicht Schuldnerin
         if (plan.advancer_person_id === m.id) return null;
-        const cells = tranches.map((t) => cellFor(t.id, m.id, t.percent));
-        const open = cells.reduce((s, c) => s + Math.max(0, c.open), 0);
-        const firstOpen = cells.find((c) => c.open > 0.005);
+        const cells = tranches.map((t) => cellFor(t.id, m.id));
+        const open = cells.reduce((s, c) => s + unreported(c), 0);
+        const firstOpen = cells.find((c) => unreported(c) > 0.005);
         if (open <= 0.005 || !firstOpen) return null;
         const firstTranche = tranches.find((t) => t.id === firstOpen.trancheId)!;
         return {
@@ -149,6 +174,10 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
         };
       })
       .filter((x): x is { name: string; totalOpen: number; firstOpenTranche: { label: string; due_date: string } } => x !== null);
+    if (persons.length === 0) {
+      toast.show("Niemand ist anzumahnen: alles ist bezahlt oder schon gemeldet.", { variant: "info" });
+      return;
+    }
     const text = renderBulkWhatsAppText({
       template: plan.whatsapp_template || defaultWhatsappTemplate(vocab),
       tripName,
@@ -159,10 +188,13 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
   }
 
   function personWhatsApp(member: Member) {
-    const cells = tranches.map((t) => cellFor(t.id, member.id, t.percent));
-    const open = cells.reduce((s, c) => s + Math.max(0, c.open), 0);
-    if (open <= 0.005) return;
-    const firstOpen = cells.find((c) => c.open > 0.005)!;
+    const cells = tranches.map((t) => cellFor(t.id, member.id));
+    const open = cells.reduce((s, c) => s + unreported(c), 0);
+    if (open <= 0.005) {
+      toast.show("Alles Offene ist schon gemeldet und wartet auf Bestätigung.", { variant: "info" });
+      return;
+    }
+    const firstOpen = cells.find((c) => unreported(c) > 0.005)!;
     const firstTranche = tranches.find((t) => t.id === firstOpen.trancheId)!;
     const text = renderWhatsAppText({
       template: plan.whatsapp_template || defaultWhatsappTemplate(vocab),
@@ -193,7 +225,7 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
   const memberRows = members.map((m) => {
     const obl = obligationByPerson.get(m.id);
     const cabin = obl?.cabin_type_id ? cabinById.get(obl.cabin_type_id) : null;
-    const cells = tranches.map((t) => cellFor(t.id, m.id, t.percent));
+    const cells = tranches.map((t) => cellFor(t.id, m.id));
     const rowOpen = cells.reduce((s, c) => s + Math.max(0, c.open), 0);
     const isAdvancerRow = plan.advancer_person_id === m.id;
     const advancerNothingOpen = isAdvancerRow && charterOutstanding <= 0;
@@ -201,7 +233,8 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
   });
 
   // Fortschritts-Kennzahlen für den Header (#1).
-  const collected = memberRows.reduce((s, r) => s + r.cells.reduce((a, c) => a + c.paid, 0), 0);
+  // Gedeckelt: Überschüsse einer Person verdecken keine offenen Beträge anderer.
+  const collected = memberRows.reduce((s, r) => s + r.cells.reduce((a, c) => a + Math.min(c.paid, c.soll), 0), 0);
   const withObligation = memberRows.filter((r) => (r.obl?.total_amount ?? 0) > 0).length;
   const fullyPaid = memberRows.filter((r) => (r.obl?.total_amount ?? 0) > 0 && r.rowOpen <= 0.005).length;
 
@@ -243,10 +276,11 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
         rates: cells.map((c, i) => ({
           key: c.trancheId,
           label: tranches[i].label,
-          detail: `${vocab.crew} bis ${formatDeDate(toCrewDueDate(tranches[i].due_date))} · ${tranches[i].percent.toFixed(0)}\u00a0%`,
+          detail: `${vocab.crew} bis ${formatDeDate(toCrewDueDate(tranches[i].due_date))} · ${tranches[i].percent.toFixed(0)}\u00a0%${movedNote(c.moved, c.netPending - c.ownPending)}`,
           soll: c.soll,
           paid: c.paid,
-          pending: c.pending?.amount ?? 0,
+          pending: c.netPending,
+          ownPending: c.ownPending,
           overdue: c.overdue,
         })),
       }),
@@ -316,7 +350,13 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
             ) : undefined
           }
         />
-        <OverpaidNote amount={summary.overpaidTotal} />
+        {/* Ohne die vorstreckende Person: ihr eigener Mehrbetrag wird nicht verrechnet. */}
+        <OverpaidNote
+          amount={memberRows
+            .filter((r) => !r.isAdvancerRow)
+            .reduce((s, r) => s + r.cells.reduce((a, c) => a + Math.max(0, c.paid - c.soll), 0), 0)}
+          offsetWithKitty={tripVocab(tripType).kitty}
+        />
 
         <ProviderOpenBlock
           open={charterOutstanding}
@@ -424,7 +464,7 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
           <PaymentModal
             tripId={tripId}
             tranches={tranches}
-            cell={cellFor(trancheId, personId, t.percent)}
+            cell={cellFor(trancheId, personId)}
             personName={paymentModal.personName}
             // Alle Meldungen der Person, nicht nur dieser Rate: gemeldet auf Rate 1, erfasst auf Rate 2 → sonst wieder doppelt.
             pendingReports={pending.filter((p) => p.person_id === personId)}
@@ -530,12 +570,14 @@ function PaymentModal({
   // Skipper nicht gesehen und darf nicht mit erledigt werden.
   const [shownPending] = useState(() => pendingReports);
   const [resolvePending, setResolvePending] = useState(true);
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [date, setDate] = useState(todayIso());
   const [note, setNote] = useState("");
   const [overflowTrancheId, setOverflowTrancheId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const submitKey = useSubmitKey(`plan:${tripId}:${cell.trancheId}:${cell.personId}:${cell.paid}`);
+  const toast = useToast();
 
   const tranche = tranches.find((t) => t.id === cell.trancheId)!;
 
@@ -552,15 +594,30 @@ function PaymentModal({
     fd.set("amount", amount);
     fd.set("date", date);
     fd.set("note", note);
+    fd.set("idempotency_key", submitKey.key);
     if (isOverflow && overflowTrancheId) fd.set("overflow_tranche_id", overflowTrancheId);
-    fd.set("idempotency_key", idempotencyKey);
     if (resolvePending) for (const p of shownPending) fd.append("resolve_pending_ids", p.transaction_id);
 
     startTransition(async () => {
-      const res = await recordPayment({ status: "idle" }, fd);
-      if (res.status === "error") {
+      let res;
+      try {
+        res = await recordPayment({ status: "idle" }, fd);
+      } catch {
+        // Netz weg: Dialog, Eingaben und Schlüssel bleiben.
+        setError(NETWORK_ERROR_MESSAGE);
+        return;
+      }
+      if (res.status === "error" && res.keyUsed) {
+        // Schlüssel verbraucht: Dialog zu, Stand neu laden.
+        submitKey.done();
+        toast.show(res.message, { variant: "error" });
+        onClose();
+        router.refresh();
+      } else if (res.status === "error") {
         setError(res.message);
       } else {
+        submitKey.done();
+        if (res.status === "ok" && res.duplicate) toast.show("Schon beim ersten Versuch gespeichert — nichts doppelt gebucht.", { variant: "info" });
         onClose();
       }
     });
@@ -629,16 +686,16 @@ function PaymentModal({
           {isOverflow && overflowCandidates.length > 0 && (
             <div className="rounded-md bg-paper-soft p-3 text-sm">
               <p className="font-medium text-primary">
-                {formatEuro(numericAmount - cell.open)} mehr als Tranche-Soll: Überschuss umbuchen?
+                {formatEuro(numericAmount - cell.open)} mehr als für diese Rate offen: auf eine Rate umbuchen?
               </p>
               <label className="mt-2 block">
-                <span className="text-xs text-ink-soft">Zusatzbetrag auf Tranche:</span>
+                <span className="text-xs text-ink-soft">Mehrbetrag auf Rate:</span>
                 <select
                   value={overflowTrancheId}
                   onChange={(e) => setOverflowTrancheId(e.target.value)}
                   className="mt-1 w-full rounded-md border border-rule px-3 py-2"
                 >
-                  <option value="">— als Guthaben in dieser Tranche stehen lassen —</option>
+                  <option value="">— automatisch verrechnen —</option>
                   {overflowCandidates.map((t) => (
                     <option key={t.id} value={t.id}>{t.label} ({formatDeDate(t.due_date)})</option>
                   ))}

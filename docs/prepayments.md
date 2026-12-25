@@ -275,7 +275,7 @@ In der Matrix als gerahmte Checkbox-Boxen gerendert (vgl. Schulden-Seite), Statu
 **Berechnungs-Pfad:**
 - Anzahlungs-Soll = `prepayment_obligations.total_amount` der Person
 - Anzahlungs-Ist = `Σ transactions` der Person mit `tranche_id ≠ NULL`
-- Bordkasse-Saldo = `v_balances` (existierende View), gefiltert auf `tranche_id IS NULL`
+- Bordkasse-Saldo = `v_balances` (existierende View), gefiltert auf `tranche_id IS NULL` (plus Mehrbeträge aus der Anzahlung, Migration 0068)
 - Gesamt-Saldo = Anzahlungs-(Ist - Soll) + Bordkasse-Saldo
 
 **Wichtig:** die existierende `v_balances`-View muss erweitert werden, um den `tranche_id`-Filter zu kennen — oder es entsteht eine zweite View `v_prepayment_balances`.
@@ -327,6 +327,102 @@ Vor Speichern Warnhinweis:
 
 Variante 1 erzeugt **zwei** Gutschriften (240 € auf Tranche 1, 60 € auf Tranche 2) statt einer 300-€-Gutschrift. Audit bleibt sauber.
 
+### Schutz gegen doppeltes Erfassen
+
+Gilt für den Anzahlungsplan und für weitere Zahlungen (dort auch die
+Überweisung an den Anbieter). Ist die frühere Buchung gelöscht oder abgelehnt,
+oder weicht die Summe ab, meldet der Server `keyUsed`: Der Dialog schließt, der
+Stand wird neu geladen. Der Schlüssel hängt außerdem am bezahlten Stand — ist
+der sichtbar verändert, entsteht ein neuer.
+
+„Einzahlung erfassen" und „Ich habe gezahlt" schicken einen Pflicht-`idempotency_key`
+mit (`useSubmitKey`): Er bleibt auch beim Schließen des Dialogs erhalten, bis
+der Server geantwortet hat (nicht über ein Neuladen der Seite hinweg). Ein
+zweiter Versuch mit gleicher Person und Summe bucht nichts („Schon erfasst"),
+mit anderer Summe kommt eine Fehlermeldung. Zahlung und Überlauf-Teil werden in
+einem Insert geschrieben.
+
+### Verrechnung von Überzahlungen zwischen Tranchen
+
+Typischer Auslöser: Während der Anzahlung kommen Personen dazu, der Plan wird
+neu gespeichert, alle Anteile sinken — eine schon bezahlte Rate ist überzahlt.
+`netRates` (`lib/prepayments/net-rates.ts`) rechnet je Person:
+
+- Jede Zahlung zählt zuerst für ihre eigene Tranche; nur der **Überschuss**
+  wandert auf offene Tranchen (früheste Fälligkeit zuerst).
+- Was nirgends gebraucht wird, bleibt stehen und erscheint als „überzahlt".
+- Offene Selbstmeldungen werden danach genauso verteilt. Gemahnt wird nur,
+  was weder bezahlt noch gemeldet ist; eine nur anteilig angerechnete fremde
+  Meldung sperrt „Ich habe gezahlt" nicht.
+- Rundung: Liegt die Summe der gerundeten Raten 1 ct über dem Anteil und ist
+  der Anteil gezahlt, verfällt der Cent.
+- Alle Aufrufer nutzen `netPersonRates` (auch die Crew-Eingänge in der
+  Vorstrecker-Mail).
+- Buchungen werden **nicht** verändert. Die Ratenzeile zeigt den Vermerk
+  „inkl. X Überschuss" bzw. „X verrechnet".
+
+Gilt für Personenliste, Crew-Ansicht, WhatsApp-Texte, Erinnerungsmail (🔔 und
+Cron), „Crew informieren"/Plan-Mail, Anzahlungen-Tab und die Überzahlungs-
+Aufteilung in `recordPayment`. Die Charter-Seite (Überweisungen an den
+Anbieter) ist davon nicht berührt. Weitere Zahlungen haben nur eine Rate.
+
+### Überschuss ohne offene Rate: Verrechnung mit der Bordkasse (Migration 0068)
+
+Hat eine Person netto (bestätigte Zahlungen minus Rückzahlungen mit Rate) mehr
+als 5 ct über ihrem gesamten Anteil gezahlt, führt `v_balances_bordkasse_only`
+den Mehrbetrag als ihr Guthaben und als Schuld der Person, die das Geld bekommen
+hat (`credit_to` der letzten Zahlung). Er erscheint in Bilanz, Schuldenplan und
+Abrechnungsmail. Ohne Soll-Zeile gibt es keinen Mehrbetrag (Kontolöschung,
+Zwischenstand beim Speichern). Wer schon außerhalb der App zurückgezahlt hat,
+erfasst eine Gutschrift (mit oder ohne Rate). `v_balances` bleibt unverändert,
+weitere Zahlungen folgen derselben Regel (unten).
+
+Als Rückzahlung gilt eine Gutschrift mit Rate von der vorstreckenden Person
+an jemand anderen. Sie zählt nicht als ihre Einzahlung. Die Unterscheidung
+trifft allein die View `v_pool_credits`; `v_surplus` und die Pool-Salden
+(`getPrepaymentPoolBalances`: Bilanz-Seite, Fortschritt, Sperre der
+Sofort-Löschung) bauen darauf auf. Bekannte Grenze: die raten- und kojenweise
+Anzeige zieht Rückzahlungen nicht ab.
+
+**Rundung:** Die letzte Rate ist Anteil minus die übrigen Raten.
+
+**Weitere Zahlungen:** Dieselbe Regel je weitere Zahlung (`credit_from`
+gegenüber dem Soll der Person, Gläubigerin ist die vorstreckende Person). Die
+View `v_surplus` ist die eine Quelle für Bordkasse, Bilanz und Schuldenseite.
+
+### Abgehakte Zahlungen
+
+Ein Häkchen auf der Schuldenseite ist eine echte Zahlung: es zählt in beiden
+Bilanz-Views, `simplify_debts` liefert nur noch den Rest, und „alle Schulden
+beglichen" heißt, dass nichts mehr zu überweisen ist. Ändert sich später ein
+Anteil, rechnet die App mit der geflossenen Zahlung weiter. Gesetzt wird über
+`settle_debt` (Törn-Sperre, kein Doppelklick), entfernt über die ID. Personen
+mit solchen Zahlungen bleiben Crew. Häkchen, die vor 0068 zu keiner offenen
+Überweisung mehr passten, haben `applies = false` und zählen nicht.
+
+### Neue Crew: aktiv entscheiden
+
+Beim Hinzufügen (Einstellungen → Crew) hakt man an, bei welchen Zahlungen die
+Person dabei ist; ohne Haken zahlt sie nicht mit. Bei gleichmäßig/zeitanteilig
+wird auf die bisherigen Anteilsinhaber plus die Person verteilt. Bei
+individuell, Kojen oder nach einer Anbieter-Überweisung gibt es stattdessen
+einen Hinweis. Für die Anzahlung merkt sich `trip_members.in_prepayment` die
+Entscheidung; der Wizard zeigt sie als „Wer zahlt mit?“. Auch die
+Anbieter-Überweisung (Ausgabe mit Rate, gleichmäßig/zeitanteilig/an Bord) wird
+nur auf diese Personen verteilt. Die vorstreckende Person lässt sich nicht mehr
+wechseln, sobald an sie eingezahlt wurde.
+
+### Wer ist dabei?
+
+Bei gleichmäßig/zeitanteilig wählt man aus, wer an einer weiteren Zahlung
+teilnimmt (z. B. bucht jemand den Flug selbst). Nur sie bekommen ein Soll; wer
+später dazukommt, ist nicht automatisch dabei. Wer schon gezahlt hat und
+abgewählt wird, behält eine 0-€-Zeile, damit der Betrag verrechnet wird.
+
+**Deploy:** Trockenlauf, dann der `app-update`-PR im Infra-Repo (bringt Migration
+0068 und App zusammen). Ablauf in [`self-hosting.md`](self-hosting.md), Abschnitt
+„Migration 0068".
+
 ### Mehrere Zahlungen für eine Tranche
 Jede Zahlung wird als eigene Gutschrift gespeichert. Matrix aggregiert; Detail-Ansicht der Zelle zeigt alle Einzel-Zahlungen mit Datum + Notiz.
 
@@ -352,7 +448,10 @@ in [`lib/actions/prepayments.ts`](../webapp/lib/actions/prepayments.ts)). Für d
 Anzahlung gilt in beiden Modi die Annahme aus der Iteration: **„Ersatz übernimmt
 Anzahlung direkt"** — B hat A privat ausbezahlt, deshalb wandern Soll UND bereits
 geleistete Zahlungen auf B. Die App bildet die private Rückzahlung B → A bewusst
-nicht ab; sie steht nur als `transferred_sum` im Audit-Log.
+nicht ab; sie steht nur als `transferred_sum` im Audit-Log. Hatte A von der
+vorstreckenden Person schon etwas mit Rate zurückbekommen, wandert in Modus 2
+auch diese Rückzahlung auf B (`v_pool_credits.is_refund`), sonst bekäme B den
+Betrag ein zweites Mal gut. In Modus 1 blockiert sie den Wechsel.
 
 Der Skipper wählt im Formular explizit einen von zwei Modi.
 
@@ -945,7 +1044,7 @@ Anzahlungsplan und weitere Zahlungen zeigen dieselbe **Personenliste**: eine Zei
 
 - **Raten (nur Anzahlungsplan):** hat eine Person mehrere Raten, klappt die Zeile auf (`aria-expanded`); jede Rate trägt eigenen Status, Betrag und Knopf. Crew-Sicht startet aufgeklappt. Eine weitere Zahlung hat je Person genau eine Rate → keine Aufklapp-Ebene.
 - **Zeilen-Knopf:** genau eine offene Rate → deren Dialog direkt; mehrere offene → „Welche Rate?" (`RecordPickerModal`). Rate-Knopf → Dialog dieser Person + Rate. Es sind dieselben Dialoge/Actions wie zuvor (`recordPayment`, `submitSelfPayment`, Posten-Actions) — nur der Einstieg wechselt von der Matrix-Zelle zur Liste.
-- **Personenstatus** aus den Raten: Überzahlung EINER Rate gilt als „überzahlt" und wird nicht gegen eine offene andere verrechnet (Skipper entscheidet über „Überschuss umbuchen"); sonst `itemCellStatus` über Σ Soll / Σ gedeckelt bezahlt / Σ Meldung. „überfällig" nur, solange etwas offen ist.
+- **Personenstatus** aus den Raten: die Raten kommen verrechnet an (s. „Verrechnung von Überzahlungen"); „überzahlt" heißt, dass ein Überschuss nirgends gebraucht wird; sonst `itemCellStatus` über Σ Soll / Σ gedeckelt bezahlt / Σ Meldung. „überfällig" nur, solange etwas offen ist.
 - **Laufende Selbstmeldung:** Skipper/vorstreckende Person dürfen weiter erfassen (Banner bestätigt/lehnt ab); die Crew sieht für die Rate keinen „Ich habe gezahlt"-Knopf mehr (kein Doppelmelden).
 - **Erfassen erledigt die Meldung (Bugfix Doppelzahlung):** Meldung und Erfassung sind zwei getrennte Gutschriften — wer statt „✓ Bestätigen" im Banner „Einzahlung erfassen" nutzte, ließ die Meldung stehen, und ein späteres Bestätigen buchte dasselbe Geld doppelt. Der Erfassen-Dialog (Plan: `PaymentModal` in `matrix.tsx`, weitere Zahlung: `ItemPaymentModal`) zeigt offene Meldungen der Person jetzt an (`PendingResolveField` in `payment-entries.tsx`), schlägt deren Betrag vor und hat den Haken **„Gemeldete Zahlung damit erledigt"** (Standard an). Mitgeschickt werden die beim Öffnen angezeigten IDs (`resolve_pending_ids`) — eine danach eingegangene Meldung bleibt unberührt. Server (`lib/prepayments/resolve-pending.ts`, genutzt von `recordPayment`/`recordItemPayment`): soft-löscht NACH dem Insert nur offene (`confirmed_at IS NULL`) Gutschriften derselben Person + Tranche/Posten im Törn, ohne Ablehnungs-Mail, mit Audit-Eintrag. Beim Plan zählen Meldungen auf **jeder** Rate der Person (gemeldet auf Rate 1, erfasst auf Rate 2 bzw. per Überschuss-Umbuchung — sonst wieder doppelt). Scheitert das Erledigen, meldet die Action einen Fehler; erneutes Speichern ist dank `idempotency_key` (jetzt auch im Plan-Dialog) keine Doppelbuchung und holt das Erledigen nach. ⚠️ Grill-Fund: `recordPayment` rechnet „offen" bei jedem Aufruf neu — ein Retry MIT Überschuss-Umbuchung hätte den Überschuss unter dem neuen Schlüssel `${key}:overflow` erneut gebucht. Deshalb prüft `recordPayment` vorab, ob zu `key`/`key:overflow` schon gebucht ist, und macht dann nur noch das Erledigen (keine Inserts/Mails/Audit). Wird der Dialog über „Einzahlungen" auf einer bereits gedeckten Rate geöffnet, ist der Betrag mit 0 vorbelegt. Ohne Haken bleibt die Meldung offen (echte zweite Zahlung).
 - **Einzahlung entfernen (Bugfix):** der Erfassen-Dialog listet die bestätigten Einzahlungen der Person (`PaymentEntryList`, Rückfrage inline, kein zweites Modal) mit „Entfernen" → `deletePrepaymentPayment` (Plan, Rolle wie `recordPayment`: Skipper/Admin/vorstreckende Person) bzw. `deleteItemPayment` (Rolle wie `recordItemPayment`). Nur bestätigte Crew-Gutschriften mit Tranche bzw. Posten dieses Törns; offene Meldungen laufen über „Ablehnen", Anbieter-Zahlungen über die Buchungsliste. Soft-Delete, Audit, Erinnerungs-Dedup-Log der Person geräumt, `mark_post_settlement_change`. Damit eine Überzahlung erreichbar ist, tragen bezahlte/überzahlte Zeilen bzw. Raten (`reviewable` in `person-rows.ts`) den Knopf **„Einzahlungen"** (mehrere Raten: klappt erst auf). Daten: `getPaymentEntries` (Plan) bzw. `PrepaymentItemView.paymentEntries`. Tests: `prepayment-pending-resolve.test.ts`, `prepayment-items-actions.test.ts`, `person-rows.test.ts` (mutationsgetestet).
@@ -1088,7 +1187,7 @@ Alle Mails laufen über `mail-shell.ts`, Pushes gehen **additiv nach** der Mail
 | **Anzahlungsplan angelegt** (erstes erfolgreiches `saveTranches`) | alle mit Soll > 0 außer Aktor und vorstreckender Person; diese bekommt die Charter-Übersicht (Rate an den Vercharterer, davon von der Crew, Soll je Person) | `renderPlanAnnounceCrewMail` / `…AdvancerMail` |
 | **Crew informieren** (Knopf, manuell) | wie „angelegt", Wortlaut „hat sich geändert" mit den AKTUELLEN Beträgen/Fristen | `isUpdate: true` |
 
-**Bereits Bezahltes und Gemeldetes:** alle Crew-Mails (auch „angelegt") ziehen bestätigte Zahlungen (`v_prepayment_item_payments` / `v_prepayment_payments`) UND offene Selbstmeldungen (`v_prepayment_item_pending` / `v_prepayment_pending`) ab und zeigen „bereits bezahlt / gemeldet, wartet auf Bestätigung / noch offen"; ist nichts mehr offen, entfällt der Zahlungsblock komplett („… bereits vollständig bezahlt" bzw. „… gemeldet und wartet auf die Bestätigung durch X"). Beim Plan werden Zahlungen und Meldungen einer Person **summiert und nach Fälligkeit auf die Raten verteilt** (`allocateCoverage`: erst bestätigt, dann gemeldet, früheste Rate zuerst) — eine Überzahlung einer Rate deckt so die anderen (Raten 50/50, Rate 2 mit 60 und Rate 1 mit 40 bezahlt → nichts offen), Gesamt-Offen wird nie negativ. Sind Zahlungen oder Meldungen nicht lesbar, wird fail-closed NICHTS verschickt.
+**Bereits Bezahltes und Gemeldetes:** alle Crew-Mails (auch „angelegt") ziehen bestätigte Zahlungen (`v_prepayment_item_payments` / `v_prepayment_payments`) UND offene Selbstmeldungen (`v_prepayment_item_pending` / `v_prepayment_pending`) ab und zeigen „bereits bezahlt / gemeldet, wartet auf Bestätigung / noch offen"; ist nichts mehr offen, entfällt der Zahlungsblock komplett („… bereits vollständig bezahlt" bzw. „… gemeldet und wartet auf die Bestätigung durch X"). Beim Plan werden Zahlungen und Meldungen einer Person **wie in der App verrechnet** (`netRates`: eigene Rate zuerst, Überschuss auf die früheste offene) — Raten 50/50, Rate 2 mit 60 und Rate 1 mit 40 bezahlt → nichts offen, Gesamt-Offen wird nie negativ. Sind Zahlungen oder Meldungen nicht lesbar, wird fail-closed NICHTS verschickt.
 
 **Raten-Rundung:** die Raten in den neuen Mails werden per Largest-Remainder (`trancheShares` → `allocateByWeights`) verteilt, Σ Raten = Gesamtanteil exakt. Bewusst NUR in den neuen Mails: Matrix, Crew-Self-View und die bestehende Erinnerungsmail rechnen weiter pro Rate `round2(Soll × % / 100)` (eine zentrale Umstellung hätte angezeigte Sollbeträge und offen/bezahlt-Grenzen bestehender Törns verschoben) — zwischen Mail und Matrix kann eine Rate daher um 1 ct abweichen.
 

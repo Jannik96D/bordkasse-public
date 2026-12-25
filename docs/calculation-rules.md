@@ -16,6 +16,8 @@ Wenn "An Bord bis" leer ist, gilt das Törn-Ende (`trips.end_date` analog).
 
 **Eingabe vor der Berechnung:** Betragsfelder akzeptieren Rechen-Ausdrücke (`47,30 - 6,00`, `240,00 / 4`) — ausgewertet via `safeMathEval`. Bei Fremdwährungs-Buchungen wird der eingegebene **Fremdbetrag serverseitig in Euro umgerechnet, bevor** irgendeine Aufteilung greift; alle folgenden Regeln rechnen also unverändert in Euro. Details: [`foreign-currency.md`](foreign-currency.md).
 
+**Ausgaben mit Anzahlungsrate:** Bei Gleichmäßig, An Bord und Zeitanteilig zählen nur Personen, die in der Anzahlung sind (`trip_members.in_prepayment`, Migration 0068). Beispiel: 3.000 € gleichmäßig mit Rate, 4 Crew, eine Person nicht in der Anzahlung → 3 × 1.000 €, 0 €. Bei Individuell und Pro Person gilt die ausdrückliche Auswahl. View `v_transaction_shares` und `lib/calc/shares.ts` rechnen gleich.
+
 ## Die fünf Aufteilungsarten
 
 ### 1. Gleichmäßig

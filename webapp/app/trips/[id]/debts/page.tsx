@@ -1,10 +1,11 @@
 import { ArrowRight } from "lucide-react";
 import { getSimplifiedDebts } from "@/lib/queries/balances";
-import { getSettledDebtKeys, debtKey } from "@/lib/queries/settled-debts";
+import { getSettledPayments } from "@/lib/queries/settled-debts";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { formatEuro } from "@/lib/utils";
+import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
 import { InfoTooltip } from "@/components/info-tooltip";
@@ -18,7 +19,7 @@ export default async function DebtsPage({
   const { id } = await params;
   const [debts, settled, trip, members, person, admin] = await Promise.all([
     getSimplifiedDebts(id),
-    getSettledDebtKeys(id),
+    getSettledPayments(id),
     getTrip(id),
     getTripMembers(id),
     getCurrentPerson(),
@@ -30,7 +31,11 @@ export default async function DebtsPage({
   const settlementAnnounced = !!trip?.settlement_announced_at;
   const vocab = tripVocab(trip?.trip_type);
 
-  if (debts.length === 0) {
+  const nameById = new Map(members.map((m) => [m.person_id, m.display_name]));
+  const name = (personId: string) => nameById.get(personId) ?? (vocab.member === "Crewmitglied" ? "Ehemaliges Crewmitglied" : "Nicht mehr dabei");
+  const mayToggle = (from: string, to: string) => admin || person?.id === from || person?.id === to;
+
+  if (debts.length === 0 && settled.length === 0) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-10 text-center">
         <div className="text-3xl mb-3">🎉</div>
@@ -42,11 +47,8 @@ export default async function DebtsPage({
     );
   }
 
+  const surplusIncluded = (await getSurpluses(id)).length > 0;
   const total = debts.reduce((a, d) => a + d.amount, 0);
-  const settledCount = debts.filter((d) =>
-    settled.has(debtKey(d.from_person_id, d.to_person_id, d.amount)),
-  ).length;
-  const openCount = debts.length - settledCount;
 
   return (
     <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
@@ -67,71 +69,79 @@ export default async function DebtsPage({
           Schulden
           <InfoTooltip
             label="Wie funktionieren die Bezahlt-Häkchen?"
-            text={`Das Bezahlt-Häkchen wird in der ganzen ${vocab.crew} geteilt, alle sehen denselben Stand live. Kommt eine neue Buchung dazu, ändert sich der Betrag — das alte Häkchen wird dann automatisch zurückgesetzt, weil die Schuld neu berechnet wird.`}
+            text={`Ein Häkchen heißt: Das Geld ist überwiesen. Die ${vocab.crew} sieht denselben Stand. Die Zahlung zählt in der Bilanz mit; ändert sich später etwas, zeigt die App nur noch den Rest. Versehentlich abgehakt? Häkchen wieder entfernen.`}
           />
         </h1>
         <p className="mt-1 text-xs text-ink-soft">
-          {debts.length} Überweisungen · gesamt {formatEuro(total)}
-          {settledCount > 0 && (
+          {debts.length === 0
+            ? "Nichts mehr offen"
+            : `${debts.length} ${debts.length === 1 ? "Überweisung" : "Überweisungen"} offen · ${formatEuro(total)}`}
+          {settled.length > 0 && (
             <>
               {" · "}
-              <span className="text-success">{settledCount} erledigt</span>
-              {", "}
-              {openCount} offen
+              <span className="text-success">{settled.length} bezahlt</span>
             </>
           )}
         </p>
+        {surplusIncluded && debts.length > 0 && (
+          <p className="mt-1 text-xs text-ink-soft">
+            Zu viel gezahlte Anzahlungen sind eingerechnet. Bitte nicht zusätzlich zurücküberweisen.
+          </p>
+        )}
       </header>
 
-      <ul className="space-y-2">
-        {debts.map((d, idx) => {
-          const isSettled = settled.has(
-            debtKey(d.from_person_id, d.to_person_id, d.amount),
-          );
-          return (
-            <li
-              key={`${d.from_person_id}-${d.to_person_id}-${idx}`}
-              className={
-                isSettled
-                  ? "flex items-center gap-3 rounded-md border border-rule bg-paper-soft p-3 opacity-60"
-                  : "flex items-center gap-3 rounded-md border border-rule bg-paper p-3"
-              }
-            >
-              <DebtCheckbox
-                tripId={id}
-                fromPersonId={d.from_person_id}
-                toPersonId={d.to_person_id}
-                amount={d.amount}
-                initialSettled={isSettled}
-                canToggle={
-                  settlementAnnounced &&
-                  (admin ||
-                    person?.id === d.from_person_id ||
-                    person?.id === d.to_person_id)
-                }
-              />
-              <div className="flex flex-1 items-center gap-2">
-                <span className={isSettled ? "font-medium line-through" : "font-medium"}>
-                  {d.from_name}
-                </span>
-                <ArrowRight className="h-4 w-4 text-ink-soft" />
-                <span className={isSettled ? "font-medium line-through" : "font-medium"}>
-                  {d.to_name}
-                </span>
-              </div>
-              <span
-                className={
-                  isSettled
-                    ? "font-semibold tabular-nums text-ink-soft line-through"
-                    : "font-semibold tabular-nums text-primary"
-                }
-              >
-                {formatEuro(d.amount)}
-              </span>
-            </li>
-          );
-        })}
+      <ul className="space-y-2" aria-label="Offene Überweisungen">
+        {debts.map((d) => (
+          <li
+            key={`${d.from_person_id}-${d.to_person_id}-${d.amount}`}
+            className="flex items-center gap-3 rounded-md border border-rule bg-paper p-3"
+          >
+            <DebtCheckbox
+              tripId={id}
+              fromPersonId={d.from_person_id}
+              toPersonId={d.to_person_id}
+              amount={d.amount}
+              initialSettled={false}
+              canToggle={settlementAnnounced && mayToggle(d.from_person_id, d.to_person_id)}
+            />
+            <div className="flex flex-1 items-center gap-2">
+              <span className="font-medium">{d.from_name}</span>
+              <ArrowRight className="h-4 w-4 text-ink-soft" />
+              <span className="font-medium">{d.to_name}</span>
+            </div>
+            <span className="font-semibold tabular-nums text-primary">{formatEuro(d.amount)}</span>
+          </li>
+        ))}
       </ul>
+
+      {settled.length > 0 && (
+        <section className="mt-6" aria-labelledby="bezahlt">
+          <h2 id="bezahlt" className="mb-2 text-sm font-semibold text-ink-soft">
+            Bezahlt
+          </h2>
+          <ul className="space-y-2">
+            {settled.map((p) => (
+              <li key={p.id} className="flex items-center gap-3 rounded-md border border-rule bg-paper-soft p-3 opacity-60">
+                <DebtCheckbox
+                  tripId={id}
+                  fromPersonId={p.from_person_id}
+                  toPersonId={p.to_person_id}
+                  amount={p.amount}
+                  settlementId={p.id}
+                  initialSettled
+                  canToggle={mayToggle(p.from_person_id, p.to_person_id)}
+                />
+                <div className="flex flex-1 items-center gap-2">
+                  <span className="font-medium line-through">{name(p.from_person_id)}</span>
+                  <ArrowRight className="h-4 w-4 text-ink-soft" />
+                  <span className="font-medium line-through">{name(p.to_person_id)}</span>
+                </div>
+                <span className="font-semibold tabular-nums text-ink-soft line-through">{formatEuro(p.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

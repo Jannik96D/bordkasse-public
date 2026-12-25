@@ -58,6 +58,7 @@ describe("saveTranches — blockt Löschen einer Tranche mit bestätigten Zahlun
   function makeSupabase(opts: { confirmedCount: number }, calls: Array<{ table: string; col: unknown; val: unknown }> = []) {
     const { confirmedCount } = opts;
     return {
+      rpc: () => Promise.resolve({ error: null }),
       from: (table: string) => {
         let counting = false;
         const b: Record<string, unknown> = {};
@@ -172,11 +173,14 @@ describe("savePrepaymentPlan — blockt eine cabin_type_id aus einem fremden Tö
   function makeSupabase(opts: { cabinExistsElsewhere: boolean; ownCabinSelectErrors?: boolean }) {
     const { cabinExistsElsewhere, ownCabinSelectErrors = false } = opts;
     return {
+      rpc: () => Promise.resolve({ error: null }),
       from: (table: string) => {
         let usedIn = false;
         const b: Record<string, unknown> = {};
         b.select = () => b;
         b.eq = () => b; // trip_id-gefilterte Kojen-Query dieses Törns
+        b.not = () => b;
+        b.is = () => b;
         b.in = () => {
           usedIn = true;
           return b;
@@ -298,21 +302,25 @@ describe("recordPayment — zählt nur bestätigte Zahlungen als 'bereits bezahl
   function makeSupabase() {
     const capturedInserts: Array<{ table: string; row: Record<string, unknown> }> = [];
     const supabase = {
+      rpc: () => Promise.resolve({ error: null }),
       from: (table: string) => {
         let filteredConfirmed = false;
         const b: Record<string, unknown> = {};
         b.select = () => b;
         b.eq = () => b;
-        b.in = () => b; // personsBelongToTrip (trip_members)
         b.not = (col: string, _op: string, val: unknown) => {
           if (col === "confirmed_at" && val === null) filteredConfirmed = true;
           return b;
         };
         b.is = () => b;
-        b.insert = (row: Record<string, unknown>) => {
-          capturedInserts.push({ table, row });
+        b.order = () => b;
+        b.insert = (rows: Record<string, unknown> | Array<Record<string, unknown>>) => {
+          for (const row of [rows].flat()) capturedInserts.push({ table, row });
           return Promise.resolve({ error: null });
         };
+        // Prüfung auf einen früheren Versuch: noch nichts unter diesem Schlüssel.
+        b.in = (col: string) =>
+          col === "idempotency_key" ? Promise.resolve({ data: [], error: null }) : b;
         b.maybeSingle = () => {
           if (table === "trips") return Promise.resolve({ data: { skipper_id: SKIPPER_ID, archived: false } });
           if (table === "prepayment_plan") return Promise.resolve({ data: { advancer_person_id: null } });
@@ -328,8 +336,11 @@ describe("recordPayment — zählt nur bestätigte Zahlungen als 'bereits bezahl
         b.then = (onFulfilled: (v: unknown) => unknown) => {
           let value: unknown = { data: [], error: null };
           if (table === "transactions") {
-            const rows = [{ amount: 100, confirmed_at: null as string | null }];
+            const rows = [{ tranche_id: "aaaaaaaa-0000-4000-8000-000000000040", amount: 100, confirmed_at: null as string | null }];
             value = { data: filteredConfirmed ? rows.filter((r) => r.confirmed_at !== null) : rows };
+          }
+          if (table === "prepayment_tranches") {
+            value = { data: [{ id: "aaaaaaaa-0000-4000-8000-000000000040", percent: 100, due_date: "2026-06-01" }] };
           }
           if (table === "trip_members") {
             value = { data: [{ person_id: SKIPPER_ID }] };
@@ -360,6 +371,7 @@ describe("recordPayment — zählt nur bestätigte Zahlungen als 'bereits bezahl
     f.set("amount", "60");
     f.set("date", "2026-06-05");
     f.set("overflow_tranche_id", OVERFLOW_TRANCHE);
+    f.set("idempotency_key", "aaaaaaaa-0000-4000-8000-0000000000fc");
     return f;
   }
 

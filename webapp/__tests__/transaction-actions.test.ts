@@ -57,7 +57,7 @@ function makeSupabase(
   opts: {
     trancheBelongs?: boolean;
     foundPersonIds?: string[];
-    memberWindows?: Array<{ person_id: string; on_board_from: string | null; on_board_to: string | null }>;
+    memberWindows?: Array<{ person_id: string; on_board_from: string | null; on_board_to: string | null; in_prepayment?: boolean }>;
     tripDates?: { start_date: string; end_date: string; trip_type?: string };
   } = {},
 ) {
@@ -280,6 +280,22 @@ describe("createExpense — Datum außerhalb des Törns", () => {
     if (res.status === "error") expect(res.field).toBe("date");
   });
 
+  it("mit Rate zählt nur, wer in der Anzahlung ist (0068)", async () => {
+    mockedAdvancer.mockResolvedValue({ ok: false, message: "egal" });
+    mockedAdminClient.mockReturnValue(
+      makeSupabase({
+        memberWindows: [
+          { person_id: PERSON_ID, on_board_from: null, on_board_to: null, in_prepayment: false },
+        ],
+      }) as never,
+    );
+    const form = { split_type: "on_board", date: "2026-06-07" };
+    const withRate = await createExpense({ status: "idle" }, expenseFormData({ ...form, tranche_id: TRANCHE_ID }));
+    expect(withRate).toMatchObject({ status: "error", field: "date" });
+    const without = await createExpense({ status: "idle" }, expenseFormData(form));
+    expect((without as { field?: string } | undefined)?.field).not.toBe("date");
+  });
+
   it("weist „An Bord“ mit In-Törn-Datum ab, wenn an dem Tag niemand an Bord ist (Fund C-1)", async () => {
     // Datum liegt im Törnzeitraum (06.–13.06.), aber die ganze Crew kommt erst
     // ab dem 09.06. an Bord → am 07.06. ist niemand da → Ausgabe bliebe
@@ -479,7 +495,7 @@ describe("updateCredit — Skipper/Admin-only, kein Ersteller-Recht (Fund 3)", (
       b.then = (onFulfilled: (v: unknown) => unknown) => {
         let value: unknown = { error: null };
         if (table === "trip_members") {
-          value = { data: memberIds.map((person_id) => ({ person_id })) };
+          value = { data: memberIds.map((person_id) => ({ person_id })), count: memberIds.length };
         }
         return Promise.resolve(value).then(onFulfilled);
       };
@@ -573,6 +589,23 @@ describe("updateCredit — Skipper/Admin-only, kein Ersteller-Recht (Fund 3)", (
     expect((res as { status?: string } | undefined)?.status).not.toBe("error");
     expect(mockedAdvancer).not.toHaveBeenCalled();
     expect(getCapturedUpdate()?.tranche_id).toBe(OTHER_TRANCHE_ID);
+  });
+
+  it("lehnt „An Alle“ mit Rate ab (ließe sich keiner Person zuordnen)", async () => {
+    mockedRequireSkipperOrAdmin.mockResolvedValue({ ok: true, personId: CREDIT_FROM });
+    const { supabase, getCapturedUpdate } = makeUpdateCreditSupabase({
+      existing: {
+        created_by: CREDIT_FROM, type: "credit", trip_id: TRIP_ID, deleted_at: null, amount: 150,
+        credit_from: CREDIT_FROM, credit_to: CREDIT_TO, tranche_id: OTHER_TRANCHE_ID,
+      },
+    });
+    mockedAdminClient.mockReturnValue(supabase as never);
+
+    const res = await updateCredit({ status: "idle" }, creditFormData({ credit_to: "ALL" }));
+
+    expect(res).toMatchObject({ status: "error", field: "credit_to" });
+    expect((res as { message: string }).message).toContain("einzelne Person");
+    expect(getCapturedUpdate()).toBeFalsy();
   });
 
   it("lehnt eine Tranchen-Änderung ab, wenn der Editor die Tranchen-Rolle nicht hat", async () => {

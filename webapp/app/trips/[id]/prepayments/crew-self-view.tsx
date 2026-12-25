@@ -1,12 +1,16 @@
 "use client";
 
+import { useToast } from "@/components/toast-provider";
+import { useSubmitKey } from "@/lib/prepayments/submit-key";
+import { NETWORK_ERROR_MESSAGE } from "@/lib/prepayments/item-ui";
+import { movedNote, netPersonRates } from "@/lib/prepayments/net-rates";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { useTripVocab } from "@/components/trip-vocab-provider";
-import { formatEuro, formatAmount, todayIso, round2 } from "@/lib/utils";
+import { formatEuro, formatAmount, todayIso } from "@/lib/utils";
 import { submitSelfPayment } from "@/lib/actions/prepayments";
 import { PersonStatusList } from "./person-status-list";
 import { RecordPickerModal } from "./payment-card-parts";
@@ -54,20 +58,28 @@ export function CrewSelfView({ tripId, plan, tranches, obligation, payments, pen
   );
   const totalSoll = obligation.total_amount;
 
+  const netted = netPersonRates(
+    totalSoll,
+    tranches,
+    (tid) => paidByTranche.get(tid) ?? 0,
+    (tid) => pendingByTranche[tid]?.amount ?? 0,
+  );
+
   const rowData = tranches.map((t) => {
     const crewDue = toCrewDueDate(t.due_date);
-    const soll = round2((totalSoll * t.percent) / 100);
-    const paid = round2(paidByTranche.get(t.id) ?? 0);
+    const net = netted.get(t.id)!;
+    const { soll, paid } = net;
     return {
       t,
       pending: pendingByTranche[t.id],
       rate: {
         key: t.id,
         label: t.label,
-        detail: `Fällig ${formatDeDate(crewDue)} · ${t.percent.toFixed(0)} %`,
+        detail: `Fällig ${formatDeDate(crewDue)} · ${t.percent.toFixed(0)} %${movedNote(net.moved, net.pending - net.ownPending)}`,
         soll,
         paid,
-        pending: pendingByTranche[t.id]?.amount ?? 0,
+        pending: net.pending,
+        ownPending: net.ownPending,
         overdue: new Date(crewDue) < new Date(),
       },
     };
@@ -79,7 +91,7 @@ export function CrewSelfView({ tripId, plan, tranches, obligation, payments, pen
   const pendingList = rowData.filter((r) => r.pending).map((r) => ({ id: r.t.id, label: r.t.label, pending: r.pending }));
   const reportRate = (trancheId: string) => {
     const r = rowData.find((x) => x.t.id === trancheId);
-    if (r) setModal({ trancheId, trancheLabel: r.t.label, open: Math.max(0, r.rate.soll - r.rate.paid) });
+    if (r) setModal({ trancheId, trancheLabel: r.t.label, open: netted.get(trancheId)!.unreported });
   };
 
   return (
@@ -97,6 +109,12 @@ export function CrewSelfView({ tripId, plan, tranches, obligation, payments, pen
           else setPicker(true);
         }}
       />
+      {[...netted.values()].reduce((sum, r) => sum + Math.max(0, r.paid - r.soll), 0) > 0.05 && (
+        <p role="note" className="rounded-md bg-paper-soft px-3 py-2 text-xs text-ink-soft">
+          Du hast mehr als deinen Anteil gezahlt. Der Mehrbetrag wird in der Bilanz mit der {vocab.kitty} verrechnet,
+          du musst nichts tun.
+        </p>
+      )}
       <p className="flex items-center text-xs text-ink-soft">
         Die Fristen liegen 3 Tage vor der echten Frist beim Anbieter
         <InfoTooltip
@@ -116,7 +134,7 @@ export function CrewSelfView({ tripId, plan, tranches, obligation, payments, pen
         <RecordPickerModal
           title={`${ACTION_REPORT}: ${vocab.prepayment}`}
           subtitle="Für welche Rate möchtest du eine Einzahlung melden?"
-          options={actionableRates(rows[0]).map((r) => ({ key: r.key, label: r.label, detail: formatEuro(r.open) }))}
+          options={actionableRates(rows[0]).map((r) => ({ key: r.key, label: r.label, detail: formatEuro(r.open - r.pending) }))}
           onClose={() => setPicker(false)}
           onPick={(key) => {
             setPicker(false);
@@ -157,23 +175,38 @@ function SelfPaymentModal({
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  // Pro Modal-Mount ein Schlüssel: Doppelklick/Retry meldet nicht doppelt.
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const submitKey = useSubmitKey(`self:${tripId}:${trancheId}:${defaultAmount}`);
+  const toast = useToast();
 
   function submit() {
     setError(null);
     const fd = new FormData();
-    fd.set("idempotency_key", idempotencyKey);
     fd.set("trip_id", tripId);
     fd.set("tranche_id", trancheId);
     fd.set("amount", amount);
     fd.set("date", date);
     fd.set("note", note);
+    fd.set("idempotency_key", submitKey.key);
     startTransition(async () => {
-      const res = await submitSelfPayment({ status: "idle" }, fd);
-      if (res.status === "error") {
+      let res;
+      try {
+        res = await submitSelfPayment({ status: "idle" }, fd);
+      } catch {
+        // Netz weg: Dialog, Eingaben und Schlüssel bleiben.
+        setError(NETWORK_ERROR_MESSAGE);
+        return;
+      }
+      if (res.status === "error" && res.keyUsed) {
+        // Schlüssel verbraucht: Dialog zu, Stand neu laden.
+        submitKey.done();
+        toast.show(res.message, { variant: "error" });
+        onClose();
+        router.refresh();
+      } else if (res.status === "error") {
         setError(res.message);
       } else {
+        submitKey.done();
+        if (res.status === "ok" && res.duplicate) toast.show("Schon beim ersten Versuch gespeichert — nichts doppelt gebucht.", { variant: "info" });
         onClose();
         router.refresh();
       }

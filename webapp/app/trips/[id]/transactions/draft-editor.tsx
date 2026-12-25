@@ -17,6 +17,8 @@ type Member = {
   on_board_from?: string | null;
   on_board_to?: string | null;
   is_alcoholic_effective?: boolean;
+  /** Zahlt die Anzahlung mit (0068). Fehlt = ja. */
+  in_prepayment?: boolean;
 };
 type Category = { id: string; name: string; icon: string | null };
 

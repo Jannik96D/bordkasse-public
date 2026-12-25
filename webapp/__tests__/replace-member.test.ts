@@ -139,6 +139,8 @@ type MockOpts = {
    * bestehende Zeile adressieren).
    */
   extraPersons?: Array<Record<string, unknown>>;
+  /** Zeilen der View v_pool_credits (Rückzahlungen mit Rate, Variante b). */
+  poolCredits?: Array<Record<string, unknown>>;
 };
 
 /**
@@ -200,6 +202,7 @@ function makeSupabase(calls: Call[], transactionsRows: Array<Record<string, unkn
     transaction_participants: opts.participantsRows ?? [],
     prepayment_plan: opts.planRow ? [opts.planRow] : [],
     trip_statistics_audience: [],
+    v_pool_credits: opts.poolCredits ?? [],
   };
 
   const make = (table: string) => {
@@ -704,7 +707,7 @@ describe("replaceMember — F2/F3/F5/F7: Aufräumen im klassischen Pfad", () => 
     mockedAuth.mockResolvedValue({ ok: true, personId: ACTOR_ID } as never);
   });
 
-  it("setzt den Settlement-Marker, räumt settled_debts auf und überträgt is_skipper", async () => {
+  it("setzt den Settlement-Marker, löscht keine abgehakten Zahlungen und überträgt is_skipper", async () => {
     const calls: Call[] = [];
     mockedAdminClient.mockReturnValue(
       makeSupabase(calls, [CONFIRMED_PAYMENT], { oldIsSkipper: true }) as never,
@@ -716,8 +719,8 @@ describe("replaceMember — F2/F3/F5/F7: Aufräumen im klassischen Pfad", () => 
     // F2 — ohne den Marker bliebe die Crew auf der veralteten
     // Abrechnungsmail sitzen (resendSettlement ist sonst gesperrt).
     expect(calls.some((c) => c.table === "rpc:mark_post_settlement_change")).toBe(true);
-    // F3 — Häkchen einer Person, die es im Törn nicht mehr gibt.
-    expect(calls.some((c) => c.table === "settled_debts" && c.op === "delete")).toBe(true);
+    // 0068: abgehakte Zahlungen sind Geld (die Buchungsspur blockt den Wechsel).
+    expect(calls.some((c) => c.table === "settled_debts" && c.op === "delete")).toBe(false);
     // PR5: auch die Posten-Erinnerungen von A werden geräumt (Pendant F7).
     expect(calls.some((c) => c.table === "prepayment_item_reminder_log" && c.op === "delete")).toBe(true);
     // F5 — Co-Skipper-Rechte müssen mitwandern, sonst steht die Crew ohne
@@ -843,6 +846,39 @@ describe("replaceMember — Variante b: Wechsel mitten im Törn", () => {
     // Würde diese Zeile mitwandern, bekäme B eine Zahlung gutgeschrieben,
     // die B nie geleistet hat — und A verlöre ihr Guthaben.
     expect(ids).not.toContain(BORDKASSE_CREDIT_BY_A.id);
+  });
+
+  it("hängt Rückzahlungen mit Rate vor den Einzahlungen auf B um, andere Eingänge nicht", async () => {
+    const REFUND_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
+    const calls: Call[] = [];
+    mockedAdminClient.mockReturnValue(
+      makeSupabase(calls, [CONFIRMED_PAYMENT], {
+        ...RUNNING,
+        poolCredits: [
+          { trip_id: TRIP_ID, transaction_id: REFUND_ID, credit_from: SKIPPER_ID, credit_to: OLD_PERSON_ID, amount: 50, is_refund: true },
+          // Einzahlung eines anderen an A (A war früher vorstreckend) → bleibt bei A.
+          { trip_id: TRIP_ID, transaction_id: "aaaaaaaa-0000-4000-8000-0000000000f2", credit_from: OTHER_PERSON_ID, credit_to: OLD_PERSON_ID, amount: 70, is_refund: false },
+          // Rückzahlung an jemand anderen → nicht betroffen.
+          { trip_id: TRIP_ID, transaction_id: "aaaaaaaa-0000-4000-8000-0000000000f3", credit_from: SKIPPER_ID, credit_to: OTHER_PERSON_ID, amount: 90, is_refund: true },
+        ],
+      }) as never,
+    );
+
+    const res = await replaceMember(
+      { status: "idle" },
+      replaceFormData({ handover_date: HANDOVER }),
+    );
+    expect(res).toEqual({ status: "ok" });
+
+    const updates = calls
+      .filter((c) => c.table === "transactions" && c.op === "update")
+      .map((c) => c.payload);
+    // Reihenfolge zählt: Nach dem Umhängen der Einzahlungen erkennt die View
+    // die Rückzahlung nicht mehr, ein zweiter Versuch fände sie nicht.
+    expect(updates).toEqual([
+      { credit_to: NEW_PERSON_ID, __in: { col: "id", vals: [REFUND_ID] } },
+      { credit_from: NEW_PERSON_ID, __in: { col: "id", vals: [CONFIRMED_PAYMENT.id] } },
+    ]);
   });
 
   // Grill-Fund P5: der bisherige Test lief mit einem Törn, der bereits

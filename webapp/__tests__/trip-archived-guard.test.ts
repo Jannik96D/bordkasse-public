@@ -137,7 +137,9 @@ function makeSupabase(archived: boolean, tables: Record<string, TableBehavior> =
       void args;
       return b;
     };
+    let deleting = false;
     b.delete = () => {
+      deleting = true;
       calls.push({ table, op: "delete" });
       return b;
     };
@@ -145,7 +147,7 @@ function makeSupabase(archived: boolean, tables: Record<string, TableBehavior> =
     b.single = () => Promise.resolve({ data: behavior.data ?? null, error: behavior.error ?? null });
     b.then = (onFulfilled: (v: unknown) => unknown) =>
       Promise.resolve({
-        data: behavior.list ?? [],
+        data: behavior.list ?? (deleting ? [{ id: "deleted" }] : []),
         count: behavior.count ?? (behavior.list?.length ?? 0),
         error: behavior.error ?? null,
       }).then(onFulfilled);
@@ -520,7 +522,8 @@ describe("recordPayment — archivierter Törn (D3)", () => {
     fd.set("person_id", PERSON_ID);
     fd.set("amount", "10,00");
     fd.set("date", "2026-06-07");
-    return fd;
+    fd.set("idempotency_key", "aaaaaaaa-0000-4000-8000-0000000000ff");
+  return fd;
   }
 
   it("lehnt das Erfassen einer Zahlung ab", async () => {

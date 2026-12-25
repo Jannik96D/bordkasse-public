@@ -339,14 +339,16 @@ export function PaymentSummaryLine({ summary, pendingCount, tooltip }: { summary
   );
 }
 
-export function OverpaidNote({ amount }: { amount: number }) {
-  if (amount <= 0.005) return null;
+export function OverpaidNote({ amount, offsetWithKitty }: { amount: number; offsetWithKitty?: string }) {
+  if (amount <= (offsetWithKitty ? 0.05 : 0.005)) return null;
   return (
     <p role="note" className="mt-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <span>
-        <strong>{formatEuro(amount)} zu viel bezahlt.</strong> Der Mehrbetrag muss zurück an die betroffenen Personen —
-        die App bucht das nicht automatisch.
+        <strong>{formatEuro(amount)} zu viel bezahlt.</strong>{" "}
+        {offsetWithKitty
+          ? `Der Mehrbetrag wird in der Bilanz mit der ${offsetWithKitty} verrechnet — nichts extra zurücküberweisen.`
+          : "Der Mehrbetrag muss zurück an die betroffenen Personen — die App bucht das nicht automatisch."}
       </span>
     </p>
   );

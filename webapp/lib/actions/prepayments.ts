@@ -24,20 +24,68 @@ import {
   RecordPaymentSchema,
   ReplaceMemberSchema,
 } from "@/lib/validation/prepayment-schema";
+import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { calculateObligations } from "@/lib/calc/prepayment-shares";
 import type { PrepaymentMember, PrepaymentCabin } from "@/lib/calc/prepayment-shares";
 import { sendInvitationMagicLink } from "@/lib/auth/invite";
 import { withinInviteLimit } from "@/lib/auth/action-rate-limit";
 import { resolveOrigin, appOrigin } from "@/lib/auth/origin";
 import { dbErr } from "@/lib/errors";
-import { round2, daysBetween, displayNameFromEmail } from "@/lib/utils";
+import { round2, daysBetween, displayNameFromEmail, formatEuro } from "@/lib/utils";
 
 const PG_UNIQUE_VIOLATION = "23505";
 
+/** Überschüsse aus der Anzahlung stehen in der Bordkasse (0068) → Abrechnung veraltet. */
+async function markKittyChanged(supabase: ReturnType<typeof createAdminClient>, tripId: string) {
+  const { error } = await supabase.rpc("mark_post_settlement_change", { p_trip_id: tripId });
+  if (error) console.error("[bordkasse:db] mark_post_settlement_change:", error.message);
+}
+
+/**
+ * Wurde unter diesem Schlüssel schon gebucht? `null` = nein. Gleiche Person und
+ * Summe → Erfolg ohne zweite Buchung; sonst Fehler, damit geänderte Eingaben
+ * nicht stillschweigend verschwinden.
+ */
+async function findEarlierSubmit(
+  supabase: ReturnType<typeof createAdminClient>,
+  tripId: string,
+  keys: string[],
+  expected: { creditFrom: string; amount: number; trancheIds: string[] },
+): Promise<PrepaymentState | null> {
+  const { data, error } = await supabase
+    .from("transactions")
+    .select("credit_from, amount, deleted_at, tranche_id")
+    .eq("trip_id", tripId)
+    .in("idempotency_key", keys);
+  if (error) return { status: "error", message: dbErr(error, "Zahlung konnte nicht geprüft werden.") };
+  if (!data?.length) return null;
+  // Der Schlüssel ist verbraucht (UNIQUE gilt auch für gelöschte Zeilen) —
+  // `keyUsed` lässt den Dialog ihn verwerfen.
+  if (data.some((r) => r.deleted_at)) {
+    revalidatePath(`/trips/${tripId}/prepayments`);
+    return {
+      status: "error",
+      keyUsed: true,
+      message: "Der erste Versuch wurde inzwischen gelöscht oder abgelehnt. Bitte neu erfassen.",
+    };
+  }
+  const sum = round2(data.reduce((s, r) => s + Number(r.amount), 0));
+  const other = data.some((r) => r.credit_from !== expected.creditFrom || !expected.trancheIds.includes(r.tranche_id));
+  if (sum !== round2(expected.amount) || other) {
+    return {
+      status: "error",
+      keyUsed: true,
+      message: `Der erste Versuch wurde schon gespeichert (${formatEuro(sum)}). Die neue Eingabe wurde nicht gebucht.`,
+    };
+  }
+  revalidatePath(`/trips/${tripId}/prepayments`);
+  return { status: "ok", duplicate: true };
+}
+
 export type PrepaymentState =
   | { status: "idle" }
-  | { status: "ok" }
-  | { status: "error"; message: string; field?: string };
+  | { status: "ok"; duplicate?: boolean }
+  | { status: "error"; message: string; field?: string; keyUsed?: boolean };
 
 // ────────────────────────────────────────────────────────────────────────
 // 1. Plan + Kojen + Soll-Verteilung speichern
@@ -98,17 +146,17 @@ export async function savePrepaymentPlan(
   // ein Teilzustand, den niemand sieht. Fehler NICHT verschlucken: ohne Crew
   // rechnet calculateObligations reihenweise 0 € Soll, und der Delete+Insert
   // weiter unten überschriebe die echten Sollbeträge damit.
-  let members: { person_id: string; on_board_from: string | null; on_board_to: string | null }[] = [];
+  let members: { person_id: string; on_board_from: string | null; on_board_to: string | null; in_prepayment: boolean | null }[] = [];
   let tripRow: { start_date: string; end_date: string } | null = null;
+  const membersRes = await supabase
+    .from("trip_members")
+    .select("person_id, on_board_from, on_board_to, in_prepayment")
+    .eq("trip_id", trip_id);
+  if (membersRes.error) {
+    return { status: "error", message: dbErr(membersRes.error, "Mitglieder konnten nicht geladen werden.") };
+  }
+  members = membersRes.data ?? [];
   if (split_method === "gleichmaessig" || split_method === "zeitanteilig") {
-    const membersRes = await supabase
-      .from("trip_members")
-      .select("person_id, on_board_from, on_board_to")
-      .eq("trip_id", trip_id);
-    if (membersRes.error) {
-      return { status: "error", message: dbErr(membersRes.error, "Mitglieder konnten nicht geladen werden.") };
-    }
-    members = membersRes.data ?? [];
     const tripRes = await supabase
       .from("trips")
       .select("start_date, end_date")
@@ -118,6 +166,50 @@ export async function savePrepaymentPlan(
       return { status: "error", message: dbErr(tripRes.error, "Törndaten konnten nicht geladen werden.") };
     }
     tripRow = tripRes.data;
+  }
+
+  const chosen = parsed.data.participant_ids ? new Set(parsed.data.participant_ids) : null;
+  const paying = members.filter((m) => (chosen ? chosen.has(m.person_id) : m.in_prepayment !== false));
+  if ((split_method === "gleichmaessig" || split_method === "zeitanteilig") && paying.length === 0) {
+    return { status: "error", message: "Bitte mindestens eine Person auswählen." };
+  }
+  const { data: paidRows, error: paidErr } = await supabase
+    .from("v_prepayment_payments")
+    .select("person_id")
+    .eq("trip_id", trip_id);
+  if (paidErr) return { status: "error", message: dbErr(paidErr, "Zahlungen konnten nicht geladen werden.") };
+  const payerIds = [...new Set((paidRows ?? []).map((r) => r.person_id as string))].filter(Boolean);
+
+  // Wer schon Geld bekommen hat, bleibt vorstreckende Person: ein Mehrbetrag
+  // würde sonst komplett der falschen Person zugeschrieben (v_surplus).
+  {
+    const [oldPlan, trip, received] = await Promise.all([
+      supabase.from("prepayment_plan").select("advancer_person_id").eq("trip_id", trip_id).maybeSingle(),
+      supabase.from("trips").select("skipper_id").eq("id", trip_id).maybeSingle(),
+      supabase
+        .from("transactions")
+        .select("credit_from, credit_to")
+        .eq("trip_id", trip_id)
+        .eq("type", "credit")
+        .not("tranche_id", "is", null)
+        .not("confirmed_at", "is", null)
+        .is("deleted_at", null),
+    ]);
+    const readErr = oldPlan.error ?? trip.error ?? received.error;
+    if (readErr) return { status: "error", message: dbErr(readErr, "Bisheriger Plan konnte nicht geprüft werden.") };
+    if (oldPlan.data) {
+      const before = oldPlan.data.advancer_person_id ?? trip.data?.skipper_id;
+      const after = advancer_person_id || trip.data?.skipper_id;
+      const hasMoney = (received.data ?? []).some((r) => r.credit_to === before && r.credit_from !== before);
+      if (before !== after && hasMoney) {
+        return {
+          status: "error",
+          message:
+            "An die bisher vorstreckende Person wurde schon eingezahlt. Sie lässt sich deshalb nicht wechseln. " +
+            "Lösche dafür zuerst diese Einzahlungen in der Buchungsliste.",
+        };
+      }
+    }
   }
 
   // 1. Plan-Row upserten
@@ -211,8 +303,7 @@ export async function savePrepaymentPlan(
   if (split_method === "gleichmaessig" || split_method === "zeitanteilig") {
     const tripStart = tripRow?.start_date ?? "";
     const tripEnd = tripRow?.end_date ?? "";
-
-    const calcMembers: PrepaymentMember[] = members.map((m) => {
+    const calcMembers: PrepaymentMember[] = paying.map((m) => {
       const from = m.on_board_from ?? tripStart;
       const to = m.on_board_to ?? tripEnd;
       const days = daysBetween(from, to);
@@ -267,6 +358,14 @@ export async function savePrepaymentPlan(
     }));
   }
 
+  // Wer schon gezahlt hat, aber nicht (mehr) im Soll steht, braucht eine
+  // 0-€-Zeile — sonst wird der Mehrbetrag nicht verrechnet (v_surplus, 0068).
+  for (const id of payerIds) {
+    if (!computedObligations.some((o) => o.person_id === id)) {
+      computedObligations = [...computedObligations, { person_id: id, total_amount: 0, cabin_type_id: null }];
+    }
+  }
+
   // Cross-Trip-Schutz (Fund 7, Fortsetzung): bei "individuell"/"kojen"
   // kommen die person_id-Werte roh aus dem Client-Payload. "gleichmaessig"/
   // "zeitanteilig" berechnen computedObligations bereits aus trip_members
@@ -304,6 +403,27 @@ export async function savePrepaymentPlan(
     .from("trips")
     .update({ prepayment_declined_at: null })
     .eq("id", trip_id);
+
+  // Wer ist in der Anzahlung? Bei gleichmäßig/zeitanteilig die Auswahl aus dem
+  // Wizard, bei individuell/Kojen wer ein Soll hat (sonst bliebe ein früher
+  // abgewählter Haken stehen). Nur Abweichungen schreiben.
+  const byAmount = split_method === "individuell" || split_method === "kojen";
+  const holders = computedObligations.filter((o) => o.total_amount > 0).map((o) => o.person_id);
+  const inPlan = byAmount ? (holders.length > 0 ? holders : undefined) : parsed.data.participant_ids;
+  if (inPlan) {
+    for (const m of members) {
+      const flag = inPlan.includes(m.person_id);
+      if ((m.in_prepayment !== false) === flag) continue;
+      const { error } = await supabase
+        .from("trip_members")
+        .update({ in_prepayment: flag })
+        .eq("trip_id", trip_id)
+        .eq("person_id", m.person_id);
+      if (error) return { status: "error", message: dbErr(error, "Auswahl konnte nicht gespeichert werden.") };
+    }
+  }
+
+  await markKittyChanged(supabase, trip_id);
 
   await logAudit(supabase, {
     table_name: "prepayment_plan",
@@ -528,25 +648,53 @@ export async function recordPayment(
   if (!trancheRow) return { status: "error", message: "Tranche nicht gefunden." };
 
   const trancheLabel = trancheRow.label;
-  const trancheSoll = Number(oblRow?.total_amount ?? 0) * Number(trancheRow.percent) / 100;
+
+  // Zweiter Versuch nach abgerissener Antwort: VOR der Berechnung prüfen,
+  // sonst zählte die schon gebuchte Zahlung beim Offen-Betrag mit.
+  const trancheIds = [tranche_id, overflow_tranche_id].filter((t): t is string => Boolean(t));
+  const overflowKey = idempotency_key ? overflowKeyFor(idempotency_key) : undefined;
+  const submitKeys = [idempotency_key, overflowKey].filter((k): k is string => Boolean(k));
+  const earlier = submitKeys.length
+    ? await findEarlierSubmit(supabase, trip_id, submitKeys, { creditFrom: person_id, amount, trancheIds })
+    : null;
+  if (earlier) {
+    if (earlier.status !== "ok") return earlier;
+    // Zahlung steht schon; nur das (evtl. gescheiterte) Erledigen der Meldung nachholen.
+    const retry = await resolveShownPendingPlan(supabase, trip_id, person_id, resolveIds.data, person.id);
+    revalidatePath(`/trips/${trip_id}/balance`);
+    revalidatePath(`/trips/${trip_id}/transactions`);
+    return retry.status === "error" ? retry : earlier;
+  }
 
   // Bereits gezahlt — NUR bestätigte Zahlungen zählen (Fund C, Sanierungsplan
-  // PR 9b). Ohne den confirmed_at-Filter würde eine noch unbestätigte
-  // Selbstmeldung (submitSelfPayment, confirmed_at = NULL) hier bereits als
-  // "bezahlt" mitgezählt, bevor der Skipper sie überhaupt bestätigt hat —
-  // "open" (offener Betrag) wäre künstlich zu niedrig, und ein legitimer
-  // Overflow-Split würde falsch berechnet.
-  const { data: paidRows } = await supabase
-    .from("transactions")
-    .select("amount")
-    .eq("trip_id", trip_id)
-    .eq("tranche_id", tranche_id)
-    .eq("credit_from", person_id)
-    .eq("type", "credit")
-    .not("confirmed_at", "is", null)
-    .is("deleted_at", null);
-  const alreadyPaid = (paidRows ?? []).reduce((s, r) => s + Number(r.amount), 0);
-  const open = trancheSoll - alreadyPaid;
+  // PR 9b); eine unbestätigte Selbstmeldung ist noch nicht „bezahlt".
+  // Alle Raten der Person laden: Überzahlung einer anderen Rate mindert, was
+  // auf dieser noch offen ist (wie die Anzeige).
+  const [{ data: paidRows, error: paidErr }, { data: allTranches, error: allTranchesErr }] = await Promise.all([
+    supabase
+      .from("transactions")
+      .select("tranche_id, amount")
+      .eq("trip_id", trip_id)
+      .eq("credit_from", person_id)
+      .eq("type", "credit")
+      .not("tranche_id", "is", null)
+      .not("confirmed_at", "is", null)
+      .is("deleted_at", null),
+    supabase
+      .from("prepayment_tranches")
+      .select("id, percent, due_date")
+      .eq("trip_id", trip_id)
+      .order("sort_order"),
+  ]);
+  if (paidErr || allTranchesErr) {
+    return { status: "error", message: dbErr(paidErr ?? allTranchesErr, "Zahlungen konnten nicht geladen werden.") };
+  }
+  const netted = netPersonRates(
+    Number(oblRow?.total_amount ?? 0),
+    (allTranches ?? []) as { id: string; percent: number; due_date: string }[],
+    (tid) => (paidRows ?? []).filter((r) => r.tranche_id === tid).reduce((s, r) => s + Number(r.amount), 0),
+  );
+  const open = netted.get(tranche_id)?.open ?? 0;
 
   // Überzahlung: wenn amount > open UND overflow_tranche_id gesetzt,
   // splitten wir in zwei Gutschriften: open auf aktuelle Tranche, Rest auf overflow.
@@ -555,82 +703,47 @@ export async function recordPayment(
 
   const actorPersonId = person.id;
 
-  // Retry desselben Submits (Grill-Fund): `open` oben enthält dann schon die
-  // eigene erste Buchung. Ein zweiter Durchlauf würde den Überschuss neu
-  // berechnen und unter `${key}:overflow` — einem NEUEN Schlüssel — ein
-  // zweites Mal buchen. Deshalb: ist zu diesem Key schon etwas gebucht, keine
-  // Inserts/Mails/Audit, nur das (evtl. gescheiterte) Erledigen der Meldung
-  // nachholen.
-  if (idempotency_key) {
-    const { data: prior, error: priorErr } = await supabase
-      .from("transactions")
-      .select("id, credit_from, type")
-      .eq("trip_id", trip_id)
-      .in("idempotency_key", [idempotency_key, overflowKeyFor(idempotency_key)]);
-    if (priorErr) return { status: "error", message: dbErr(priorErr, "Zahlung konnte nicht erfasst werden.") };
-    if ((prior ?? []).length > 0) {
-      if (prior!.some((r) => r.type !== "credit" || r.credit_from !== person_id)) {
-        return { status: "error", message: "Diese Zahlung wurde schon unter einer anderen Buchung gespeichert. Bitte Seite neu laden." };
-      }
-      const retry = await resolveShownPendingPlan(supabase, trip_id, person_id, resolveIds.data, person.id);
-      revalidatePath(`/trips/${trip_id}/prepayments`);
-      revalidatePath(`/trips/${trip_id}/balance`);
-      revalidatePath(`/trips/${trip_id}/transactions`);
-      return retry;
-    }
-  }
-
-  async function insertCredit(targetTranche: string, targetAmount: number, idemKey?: string) {
-    const { error } = await supabase
-      .from("transactions")
-      .insert({
-        trip_id,
-        type: "credit",
-        date,
-        description: note || `Anzahlung ${trancheLabel}`,
-        amount: targetAmount,
-        credit_from: person_id,
-        credit_to: advancerId,
-        tranche_id: targetTranche,
-        created_by: actorPersonId,
-        // recordPayment ist die Skipper-Aktion → direkt bestätigt
-        confirmed_at: new Date().toISOString(),
-        idempotency_key: idemKey,
-      });
-    if (error && !(error.code === PG_UNIQUE_VIOLATION && idemKey)) {
-      throw error;
-    }
-  }
-
   // Tatsächlich gebuchte Splits — für Audit-Log + Notice-Mails behalten,
   // damit die Mails den Betrag pro Tranche korrekt nennen können (bei
-  // Overflow geht part1 auf tranche_id, part2 auf overflow_tranche_id).
-  const bookedCredits: Array<{ trancheId: string; amount: number }> = [];
-  try {
-    if (splitOverflow) {
-      const part1 = round2(Math.max(0, Math.min(open, amount)));
-      const part2 = round2(amount - part1);
-      if (part1 > 0) {
-        await insertCredit(tranche_id, part1, idempotency_key);
-        bookedCredits.push({ trancheId: tranche_id, amount: part1 });
-      }
-      if (part2 > 0) {
-        // Fund S-5: part2 braucht einen EIGENEN idempotency_key. Ohne ihn
-        // schluckt ein Retry zwar part1 (Unique-Violation), fügt part2 aber
-        // erneut ein → doppelter Overflow-Betrag auf der zweiten Tranche.
-        // Aus dem Basis-Key abgeleitet, damit derselbe Retry auch part2 dedupt.
-        const part2Key = idempotency_key ? overflowKeyFor(idempotency_key) : undefined;
-        await insertCredit(overflow_tranche_id!, part2, part2Key);
-        bookedCredits.push({ trancheId: overflow_tranche_id!, amount: part2 });
-      }
-    } else {
-      await insertCredit(tranche_id, amount, idempotency_key);
-      bookedCredits.push({ trancheId: tranche_id, amount });
+  // Overflow geht part1 auf tranche_id, der Rest auf overflow_tranche_id).
+  const part1 = splitOverflow ? round2(Math.max(0, Math.min(open, amount))) : amount;
+  const bookedCredits = [
+    { trancheId: tranche_id, amount: part1 },
+    ...(splitOverflow ? [{ trancheId: overflow_tranche_id!, amount: round2(amount - part1) }] : []),
+  ].filter((c) => c.amount > 0);
+
+  // EIN Insert-Statement: beide Teile oder keiner. Die erste Zeile trägt immer
+  // den Schlüssel des Formulars, so kann er höchstens einmal buchen.
+  const { error: insertError } = await supabase.from("transactions").insert(
+    bookedCredits.map((c, i) => ({
+      trip_id,
+      type: "credit",
+      date,
+      description: note || `Anzahlung ${trancheLabel}`,
+      amount: c.amount,
+      credit_from: person_id,
+      credit_to: advancerId,
+      tranche_id: c.trancheId,
+      created_by: actorPersonId,
+      // recordPayment ist die Skipper-Aktion → direkt bestätigt
+      confirmed_at: new Date().toISOString(),
+      idempotency_key: i === 0 ? idempotency_key : overflowKey,
+    })),
+  );
+  if (insertError) {
+    // Paralleler Versuch mit demselben Schlüssel war schneller.
+    if (insertError.code === PG_UNIQUE_VIOLATION) {
+      const raced = await findEarlierSubmit(supabase, trip_id, submitKeys, {
+        creditFrom: person_id,
+        amount,
+        trancheIds,
+      });
+      if (raced) return raced;
     }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { status: "error", message: dbErr({ message: msg }, "Zahlung konnte nicht erfasst werden.") };
+    return { status: "error", message: dbErr(insertError, "Zahlung konnte nicht erfasst werden.") };
   }
+
+  await markKittyChanged(supabase, trip_id);
 
   await logAudit(supabase, {
     table_name: "transactions",
@@ -996,7 +1109,7 @@ export async function replaceMember(
     return {
       status: "error",
       message:
-        "Diese Person hat noch Buchungen in diesem Törn, die nicht automatisch übertragen werden " +
+        "Diese Person hat noch Buchungen oder abgehakte Zahlungen in diesem Törn, die nicht automatisch übertragen werden " +
         "können (z. B. als Zahler einer Ausgabe, als Empfänger einer Gutschrift oder als Beteiligte " +
         "einer Pro-Person-/Individuell-Aufteilung). Bitte erst die Buchungen umbuchen, bevor du sie ersetzt.",
     };
@@ -1058,7 +1171,7 @@ export async function replaceMember(
   //     passiert hätte.
   const { data: oldMember, error: oldMemberErr } = await supabase
     .from("trip_members")
-    .select("id, on_board_from, on_board_to, is_alcoholic, note, is_skipper")
+    .select("id, on_board_from, on_board_to, is_alcoholic, note, is_skipper, in_prepayment")
     .eq("trip_id", trip_id)
     .eq("person_id", old_person_id)
     .maybeSingle();
@@ -1234,6 +1347,7 @@ export async function replaceMember(
         is_alcoholic: oldMember.is_alcoholic,
         note: oldMember.note,
         is_skipper: handoverMode ? false : oldMember.is_skipper,
+        in_prepayment: oldMember.in_prepayment ?? true,
       },
       { onConflict: "trip_id,person_id" },
     )
@@ -1320,7 +1434,41 @@ export async function replaceMember(
     return { status: "error", message: dbErr(creditsSelectErr, "Gutschriften konnten nicht geladen werden.") };
   }
   const reassignable = (creditsToReassign ?? []).filter((c) => c.credit_to !== old_person_id);
-  const transferredSum = reassignable.reduce((sum, c) => sum + Number(c.amount), 0);
+  let transferredSum = reassignable.reduce((sum, c) => sum + Number(c.amount), 0);
+
+  // Variante b: Rückzahlungen mit Rate (vorstreckende Person → A) wandern mit
+  // den Einzahlungen. Blieben sie bei A, hätte A keine Einzahlung mehr, und
+  // v_pool_credits hielte die Rückzahlung für eine Einzahlung: B bekäme den
+  // schon zurückgezahlten Betrag ein zweites Mal gut. Zuerst umhängen, denn
+  // die View erkennt sie nur, solange die Einzahlungen noch bei A stehen (auch
+  // bei einem zweiten Versuch nach einem Abbruch dazwischen). Im klassischen
+  // Pfad blockiert credit_to = A den Wechsel schon vorher.
+  if (handoverMode) {
+    const { data: refunds, error: refundsErr } = await supabase
+      .from("v_pool_credits")
+      .select("transaction_id, amount")
+      .eq("trip_id", trip_id)
+      .eq("credit_to", old_person_id)
+      .eq("is_refund", true);
+    if (refundsErr) {
+      return { status: "error", message: dbErr(refundsErr, "Rückzahlungen konnten nicht geladen werden.") };
+    }
+    if (refunds && refunds.length > 0) {
+      const { error: refundMoveErr } = await supabase
+        .from("transactions")
+        .update({ credit_to: newPersonId })
+        .eq("trip_id", trip_id)
+        .in(
+          "id",
+          refunds.map((c) => c.transaction_id),
+        );
+      if (refundMoveErr) {
+        return { status: "error", message: dbErr(refundMoveErr, "Rückzahlungen konnten nicht übertragen werden.") };
+      }
+      transferredSum -= refunds.reduce((sum, c) => sum + Number(c.amount), 0);
+    }
+  }
+
   if (reassignable.length > 0) {
     const { error: reassignErr } = await supabase
       .from("transactions")
@@ -1568,20 +1716,18 @@ export async function replaceMember(
     if (shortenErr) {
       return { status: "error", message: dbErr(shortenErr, "Anwesenheit der bisherigen Person konnte nicht angepasst werden.") };
     }
+    if (oldObl) {
+      // Der Anzahlungs-Anteil liegt jetzt bei B — A nicht erneut hineinrechnen.
+      const { error: flagErr } = await supabase.from("trip_members").update({ in_prepayment: false }).eq("id", oldMember.id);
+      if (flagErr) console.error("[bordkasse:db] replaceMember in_prepayment:", flagErr.message);
+    }
   } else {
-    const { error: deleteErr } = await supabase.from("trip_members").delete().eq("id", oldMember.id);
+    const { data: deleted, error: deleteErr } = await supabase.from("trip_members").delete().eq("id", oldMember.id).select("id");
     if (deleteErr) return failWithUndo(dbErr(deleteErr, "Alte Crewmitgliedschaft konnte nicht entfernt werden."));
-
-    // Fund F3: `settled_debts` referenziert die Person direkt (kein FK auf
-    // trip_members) — ohne Aufräumen bliebe ein Häkchen für eine Person
-    // stehen, die es im Törn nicht mehr gibt. `removeMember` tut das schon
-    // lange (trip-members.ts), `replaceMember` hat es nie getan.
-    const { error: sdErr } = await supabase
-      .from("settled_debts")
-      .delete()
-      .eq("trip_id", trip_id)
-      .or(`from_person_id.eq.${old_person_id},to_person_id.eq.${old_person_id}`);
-    if (sdErr) console.error("[bordkasse:db] settled_debts cleanup:", sdErr.message);
+    // Trigger tm_keep_with_payments behält die Zeile still.
+    if (deleted && deleted.length === 0) {
+      return failWithUndo("Die bisherige Person hat inzwischen abgehakte Zahlungen und bleibt deshalb in der Crew.");
+    }
 
     // Fund F7: dieselbe Klasse — tote Dedup-Zeilen des Anzahlungs-Reminders.
     // Folgenlos für B (eigene person_id), würde aber eine fällige Mahnung
@@ -1731,12 +1877,7 @@ const SubmitSelfPaymentSchema = z.object({
   ),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum-Format YYYY-MM-DD."),
   note: z.string().trim().max(200).optional().or(z.literal("")),
-  // Slice 10: Pflicht-Idempotency-Key (Formular erzeugt ihn pro Mount) —
-  // Doppelklick/Retry darf weder eine zweite Meldung noch eine zweite Mail
-  // an den Vorstrecker auslösen.
-  idempotency_key: z
-    .string({ error: "Technischer Schlüssel fehlt. Bitte Seite neu laden." })
-    .uuid("Technischer Schlüssel fehlt. Bitte Seite neu laden."),
+  idempotency_key: z.string({ error: "Technischer Schlüssel fehlt. Bitte Seite neu laden." }).uuid("Technischer Schlüssel fehlt. Bitte Seite neu laden."),
 });
 
 /**
@@ -1772,6 +1913,13 @@ export async function submitSelfPayment(
   const archivedCheck = await assertTripNotArchived(supabase, trip_id);
   if (!archivedCheck.ok) return { status: "error", message: archivedCheck.message };
 
+  const earlier = await findEarlierSubmit(supabase, trip_id, [idempotency_key], {
+    creditFrom: auth.personId,
+    amount,
+    trancheIds: [tranche_id],
+  });
+  if (earlier) return earlier;
+
   // Vorstrecker (Empfänger) ermitteln
   const [{ data: tripRow }, { data: planRow }, { data: trancheRow }] = await Promise.all([
     supabase.from("trips").select("skipper_id, name").eq("id", trip_id).maybeSingle(),
@@ -1800,22 +1948,13 @@ export async function submitSelfPayment(
     })
     .select("id")
     .single();
-  // Retry desselben Submits: die Meldung steht schon → weder zweite Buchung
-  // noch zweite Mail/Push. Nur wenn der Key wirklich zu DIESER Meldung gehört
-  // (gleiche Person, Tranche, Betrag, Gutschrift), sonst klare Fehlermeldung
-  // statt eines stillen „ok“ für eine abweichende Meldung.
   if (error?.code === PG_UNIQUE_VIOLATION) {
-    const { data: prior } = await supabase
-      .from("transactions")
-      .select("type, credit_from, tranche_id, amount")
-      .eq("trip_id", trip_id)
-      .eq("idempotency_key", idempotency_key)
-      .maybeSingle();
-    if (prior && prior.type === "credit" && prior.credit_from === auth.personId && prior.tranche_id === tranche_id && Math.abs(Number(prior.amount) - amount) < 0.005) {
-      revalidatePath(`/trips/${trip_id}/prepayments`);
-      return { status: "ok" };
-    }
-    return { status: "error", message: "Diese Meldung wurde schon unter einer anderen Buchung gespeichert. Bitte Seite neu laden." };
+    const raced = await findEarlierSubmit(supabase, trip_id, [idempotency_key], {
+      creditFrom: auth.personId,
+      amount,
+      trancheIds: [tranche_id],
+    });
+    if (raced) return raced;
   }
   if (error || !tx) return { status: "error", message: dbErr(error, "Meldung konnte nicht gespeichert werden.") };
 
@@ -1898,6 +2037,8 @@ export async function confirmSelfPayment(
     .update({ confirmed_at: new Date().toISOString() })
     .eq("id", parsed.data.transaction_id);
   if (error) return { status: "error", message: dbErr(error, "Bestätigung fehlgeschlagen.") };
+
+  await markKittyChanged(supabase, tx.trip_id);
 
   await logAudit(supabase, {
     table_name: "transactions",

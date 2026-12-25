@@ -104,7 +104,7 @@ export function itemOverallStatus(item: ItemLike): ItemOverall {
 
 export const ITEM_OVERALL_LABEL: Record<ItemOverall, string> = {
   complete: "Abgeschlossen",
-  overpaid: "Überzahlt — Rückzahlung klären",
+  overpaid: "Überzahlt — wird verrechnet",
   crew_open: "Zahlungen offen",
   provider_open: "Anbieter noch nicht bezahlt",
   empty: "Ohne Sollbeträge",
@@ -281,6 +281,8 @@ export interface ItemFormState {
   splitType: ItemSplitType;
   /** person_id → Betragstext, nur für „individuell". */
   amounts: Record<string, string>;
+  /** Wer ist dabei — für „gleichmäßig"/„zeitanteilig". */
+  participants: string[];
   redistribute: boolean;
   sortOrder: number;
 }
@@ -307,6 +309,8 @@ export function buildSaveItemPayload(s: ItemFormState): PayloadResult {
       if (n > 0) obligations.push({ person_id: personId, amount: n.toFixed(2).replace(".", ",") });
     }
     if (obligations.length === 0) return { ok: false, message: "Bitte mindestens einen Einzelbetrag eintragen.", field: "obligations" };
+  } else if (s.participants.length === 0) {
+    return { ok: false, message: "Bitte mindestens eine Person auswählen.", field: "participant_ids" };
   }
   return {
     ok: true,
@@ -320,6 +324,7 @@ export function buildSaveItemPayload(s: ItemFormState): PayloadResult {
       payee_person_id: s.payeeId || null,
       split_type: s.splitType,
       obligations,
+      participant_ids: s.splitType === "individuell" ? undefined : s.participants,
       redistribute: s.splitType === "individuell" ? false : s.redistribute,
       sort_order: s.sortOrder,
     },

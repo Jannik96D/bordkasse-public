@@ -41,7 +41,8 @@
 // v20: Sicherheitsrunde 2026-11, Slice 12 — /auth/* und /profile (E-Mail,
 // Nachname) werden nie mehr gecacht (weder Dokument noch RSC); der Bump
 // verwirft bereits gecachte Kopien auf geteilten Geräten.
-const CACHE_VERSION = "bordkasse-v20";
+// v21: Überzahlungen verrechnen, Teilnehmer je Zahlung.
+const CACHE_VERSION = "bordkasse-v21";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGES_CACHE = `${CACHE_VERSION}-pages`;
 const RSC_CACHE = `${CACHE_VERSION}-rsc`;

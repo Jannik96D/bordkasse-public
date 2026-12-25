@@ -243,6 +243,39 @@ describe("S4b: Zeitanteilig + Alkohol", () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────
+// 0068: Anbieter-Überweisung mit Rate — nur wer in der Anzahlung ist
+// ────────────────────────────────────────────────────────────────────────
+describe("Ausgabe mit Rate und Personen ohne Anzahlung", () => {
+  const four = crew.slice(0, 4).map((m, i) => ({ ...m, inPrepayment: i !== 3 }));
+  const last = four[3].personId;
+  const base: Transaction = {
+    id: "rate", type: "expense", date: "2026-04-08", amount: 3000, alcoholAmount: 0,
+    paidBy: "p1", splitType: "equal", trancheId: "t1",
+  };
+  const by = (tx: Transaction) =>
+    Object.fromEntries(calculateShares(tx, four).map((s) => [s.personId, round2(s.share)]));
+
+  it.each(["equal", "on_board", "time_proportional"] as const)("%s: 3 tragen je 1.000 €, die vierte Person nichts", (splitType) => {
+    const shares = by({ ...base, splitType });
+    expect(shares[last]).toBeUndefined();
+    expect(shares["p1"]).toBe(1000);
+  });
+
+  it("ohne Rate zählen alle", () => {
+    expect(by({ ...base, trancheId: null })[last]).toBe(750);
+  });
+
+  it("individuell: ausdrücklich Markierte zählen trotzdem", () => {
+    expect(by({ ...base, splitType: "individual", participants: ["p1", last] })[last]).toBe(1500);
+  });
+
+  it("pro Person: ausdrücklich eingetragene Beträge zählen trotzdem", () => {
+    const shares = by({ ...base, splitType: "per_person", participantAmounts: [{ personId: last, amount: 3000 }] });
+    expect(shares[last]).toBe(3000);
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────
 // S5: Individuell
 // ────────────────────────────────────────────────────────────────────────
 describe("S5: Individuell", () => {

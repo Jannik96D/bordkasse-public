@@ -27,6 +27,7 @@ export function calculateShares(
     splitType,
     participants = [],
     participantAmounts = [],
+    trancheId,
   } = transaction;
   const baseAmount = amount - alcoholAmount;
   const ppAmountFor = (personId: string) =>
@@ -34,6 +35,16 @@ export function calculateShares(
 
   // Active-Set bestimmen
   const isActive = (m: Member): boolean => {
+    // 0068: eine Anbieter-Überweisung (mit Rate) tragen bei automatischer
+    // Aufteilung nur die Personen, die in der Anzahlung sind.
+    if (
+      trancheId &&
+      m.inPrepayment === false &&
+      splitType !== "individual" &&
+      splitType !== "per_person"
+    ) {
+      return false;
+    }
     switch (splitType) {
       case "equal":
         return true;

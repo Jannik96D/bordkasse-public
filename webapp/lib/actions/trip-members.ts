@@ -13,6 +13,7 @@ import { resolveOrigin } from "@/lib/auth/origin";
 import { daysBetween, displayNameFromEmail, todayIso } from "@/lib/utils";
 import { calculateItemObligations } from "@/lib/calc/prepayment-item-shares";
 import { personHasBookingTrace } from "@/lib/auth/cross-trip";
+import { applyJoinChoice } from "@/lib/prepayments/join";
 import { assertTripNotArchived } from "@/lib/auth/trip-state";
 import { dbErr } from "@/lib/errors";
 
@@ -195,6 +196,18 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
     });
   }
 
+  // Nur beim NEUEN Mitglied und nur, wenn das Formular die Frage gestellt hat.
+  let joinHints: string[] = [];
+  if (formData.get("join_choice")) {
+    joinHints = await applyJoinChoice(supabase, trip_id, personId, {
+      plan: formData.get("join_plan_asked") ? formData.get("join_prepayment") !== null : null,
+      itemIds: formData.getAll("join_item").map(String),
+    });
+    revalidatePath(`/trips/${trip_id}/prepayments`);
+    revalidatePath(`/trips/${trip_id}/balance`);
+    revalidatePath(`/trips/${trip_id}/debts`);
+  }
+
   // Einladungs-Mail nur bei NEUER Mitgliedschaft UND vorhandener E-Mail.
   // Der Versand darf das Anlegen NICHT abbrechen — das Mitglied ist oben
   // bereits gespeichert. Ein Fehler (z. B. fehlende Origin-Env oder SMTP-
@@ -219,7 +232,8 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
 
   revalidatePath(`/trips/${trip_id}/settings`);
   revalidatePath(`/trips/${trip_id}`);
-  return warning ? { status: "ok", warning } : { status: "ok" };
+  const notes = [warning, ...joinHints].filter(Boolean).join(" ");
+  return notes ? { status: "ok", warning: notes } : { status: "ok" };
 }
 
 export async function removeMember(
@@ -354,7 +368,7 @@ export async function removeMember(
     return {
       ok: false,
       message:
-        "Diese Person hat noch Buchungen in diesem Törn. Bitte erst die Buchungen umbuchen (paid_by ändern) oder löschen, bevor du sie entfernst.",
+        "Diese Person hat noch Buchungen oder abgehakte Zahlungen in diesem Törn. Bitte erst die Buchungen umbuchen oder löschen bzw. das Häkchen auf der Schuldenseite entfernen.",
     };
   }
 
@@ -468,7 +482,18 @@ export async function removeMember(
   }
 
   {
-    const { error: memberDelErr } = await supabase.from("trip_members").delete().eq("id", memberId).eq("trip_id", tripId);
+    const { data: deleted, error: memberDelErr } = await supabase
+      .from("trip_members")
+      .delete()
+      .eq("id", memberId)
+      .eq("trip_id", tripId)
+      .select("id");
+    if (!memberDelErr && deleted && deleted.length === 0) {
+      // Trigger tm_keep_with_payments: inzwischen wurde eine Zahlung abgehakt.
+      // Ist die Zeile schon weg (paralleler Aufruf), darf nichts zurückgeschrieben werden.
+      const { data: still } = await supabase.from("trip_members").select("id").eq("id", memberId).maybeSingle();
+      if (still) return failRestoring("Die Person hat abgehakte Zahlungen und bleibt deshalb in der Crew.");
+    }
     if (memberDelErr) {
       console.error("[bordkasse:db] removeMember trip_members delete:", memberDelErr.message);
       return failRestoring("Crewmitglied konnte nicht entfernt werden. Bitte erneut versuchen.");
@@ -516,17 +541,6 @@ export async function removeMember(
   // (falls vorhanden, mit total_amount = 0) kann gefahrlos mitgelöscht
   // werden — sie hätte ohnehin nichts mehr beigetragen.
   await supabase.from("prepayment_obligations").delete().eq("trip_id", tripId).eq("person_id", personId);
-
-  // settled_debts referenziert die Person direkt (from_person_id/
-  // to_person_id, kein FK auf trip_members) — ein Fantom-Häkchen für eine
-  // nicht mehr existierende Crew-Person wäre verwirrend, auch wenn es wegen
-  // fehlender Buchungsspur (Bilanzbeitrag = 0) praktisch nie neu entsteht.
-  // Defensiv trotzdem aufräumen, statt auf diese Invariante zu vertrauen.
-  await supabase
-    .from("settled_debts")
-    .delete()
-    .eq("trip_id", tripId)
-    .or(`from_person_id.eq.${personId},to_person_id.eq.${personId}`);
 
   await logAudit(supabase, {
     table_name: "trip_members",

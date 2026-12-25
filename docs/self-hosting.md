@@ -929,6 +929,47 @@ die Korrektur vorab an denselben Produktionsdaten bewiesen.
 > ⚠️ Ohne `rollback;` löscht `purge_trip_data` wirklich. Das Semikolon ist hier
 > kein Stilmittel.
 
+### Migration 0068 (Überschüsse, abgehakte Zahlungen)
+
+Gilt für den heutigen Betrieb (k3s, siehe Hinweis am Anfang dieses Dokuments).
+
+Alte App und neues Schema vertragen sich hier nicht: 0068 entfernt die
+Constraint `settled_debts_unique`, auf die das `upsert` der alten App zielt.
+Solange die alte App läuft, scheitert jedes Bezahlt-Häkchen, und „Crew
+entfernen" kann abgehakte Zahlungen löschen. Umgekehrt braucht die neue App
+`v_surplus`, `v_pool_credits`, `settle_debt` und `in_prepayment`. Der Runner im
+Infra-Repo spielt die Migration ein und startet die neue App erst danach; die
+alte läuft dabei noch rund eine Minute weiter. In dieser Minute nichts abhaken
+und keine Crew entfernen.
+
+1. **Mergen** und warten, bis der Image-Build auf GitHub fertig ist. Das allein
+   ändert in Produktion nichts.
+2. **Deployen:** im Infra-Repo **Actions → app-update**, den entstandenen PR
+   (neues Image und Migration 0068) mit grünem `validate` mergen. Das geht
+   sofort live. Scheitert die Migration, wird sie ganz zurückgerollt und die
+   alte App läuft weiter.
+3. **Danach in der App prüfen.** 0068 ändert keine Buchungen und keine Beträge,
+   sondern nur, was als offen gilt. Abgerechnete Törns mit einem Mehrbetrag
+   zeigen den Banner „Bilanz hat sich seit der Abrechnung geändert“, bei allen
+   anderen steht er auf der Schuldenseite. Mails gehen dabei keine raus. Die
+   Update-Mail erst verschicken, wenn das geklärt ist.
+
+   Ein Mehrbetrag heißt: die vorstreckende Person schuldet ihn der Person, die
+   zu viel eingezahlt hat. Das ist richtig, solange er noch nicht zurückgezahlt
+   wurde. **Wurde er schon privat zurückgezahlt**, eine Gutschrift von der
+   vorstreckenden an die andere Person über genau diesen Betrag erfassen
+   (Skipper oder Admin; ein archivierter Törn muss dafür kurz aus dem Archiv).
+   Nicht einfach auf der Schuldenseite abhaken: dort ist der Betrag mit den
+   übrigen Schulden verrechnet, ein Häkchen würde etwas anderes begleichen. Bis
+   das erledigt ist, überspringt die automatische Löschung den Törn.
+
+Ein Trockenlauf vorab ist nicht nötig (Entscheidung vom 25.12.2026).
+`ops/check-0068.sql` listet die Mehrbeträge auf, falls die Prüfung in der App
+nicht reicht; dafür braucht es Datenbankzugriff, also ein Issue bei Nico.
+
+Ein Revert der App im Infra-Repo nimmt die Migration nicht zurück, und die alte
+App kann mit dem neuen Schema nicht abhaken. Fehler deshalb nach vorne beheben.
+
 ### Konto-Anker (Sicherheitsrunde 2026-11, Slice 1)
 
 Jedes Auth-Konto, das die App anlegt oder für einen Login vorbereitet, trägt

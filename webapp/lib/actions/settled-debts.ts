@@ -22,19 +22,17 @@ const ToggleSchema = z.object({
   to_person_id: z.string().uuid(),
   amount: z.number().positive(),
   settled: z.boolean(),
+  settlement_id: z.string().uuid().optional(),
 });
 
 /**
- * Markiert eine Schuld als bezahlt (oder hebt die Markierung auf).
- * Schlüssel: (trip_id, from_person_id, to_person_id, amount). Sobald sich
- * der Betrag durch eine neue Buchung ändert, gilt die Schuld als "neu" und
- * ist automatisch nicht mehr erledigt.
+ * Markiert eine Überweisung als bezahlt (oder hebt die Markierung auf).
+ * Ein Häkchen ist eine echte Zahlung (Migration 0068): es senkt die Salden,
+ * `simplify_debts` liefert danach nur noch den Rest. Aufheben geht über die ID
+ * der Zahlung.
  *
  * BEWUSST NICHT durch `assertTripNotArchived` (Sanierungsplan D3) geschützt:
- * ein Törn kann archiviert werden, bevor alle Zahlungen tatsächlich
- * geflossen sind — die Crew muss die Bordkasse trotzdem fertig abrechnen
- * können. Ändert selbst keine Buchungsdaten, sondern nur den
- * Erledigt-Status einer bereits berechneten Schuld.
+ * ein Törn kann archiviert werden, bevor alle Zahlungen geflossen sind.
  */
 export async function toggleDebtSettled(input: {
   tripId: string;
@@ -42,6 +40,8 @@ export async function toggleDebtSettled(input: {
   toPersonId: string;
   amount: number;
   settled: boolean;
+  /** Pflicht beim Aufheben. */
+  settlementId?: string;
 }): Promise<{
   ok: boolean;
   message?: string;
@@ -60,11 +60,12 @@ export async function toggleDebtSettled(input: {
     to_person_id: input.toPersonId,
     amount: input.amount,
     settled: input.settled,
+    settlement_id: input.settlementId,
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
   }
-  const { trip_id, from_person_id, to_person_id, amount, settled } = parsed.data;
+  const { trip_id, from_person_id, to_person_id, amount, settled, settlement_id } = parsed.data;
 
   const auth = await requireMember(trip_id);
   if (!auth.ok) return { ok: false, message: auth.message };
@@ -72,8 +73,9 @@ export async function toggleDebtSettled(input: {
   // Nur die direkt Beteiligten (Schuldner oder Gläubiger) oder Admin
   // dürfen das Häkchen setzen — unbeteiligte Crewmitglieder nicht.
   const admin = await isAdmin();
+  const forbidden = { ok: false, message: "Nur wer zahlt oder das Geld bekommt darf das Häkchen setzen." };
   if (!admin && auth.personId !== from_person_id && auth.personId !== to_person_id) {
-    return { ok: false, message: "Nur wer zahlt oder das Geld bekommt darf das Häkchen setzen." };
+    return forbidden;
   }
 
   const supabase = createAdminClient();
@@ -94,61 +96,42 @@ export async function toggleDebtSettled(input: {
   }
 
   if (settled) {
-    // Fund S-6: from/to_person_id + amount kommen aus dem Formular und waren
-    // bisher NUR als UUID/positive Zahl validiert — ein Mitglied konnte die
-    // Gegenseite auf eine BELIEBIGE Person (auch aus einem fremden Törn) und
-    // einen frei erfundenen Betrag setzen, woraufhin sendDebtSettledMails/Push
-    // dieser Person eine „Zahlung abgehakt"-Mail schickte. Wir prüfen das
-    // Tripel jetzt gegen den echten simplify_debts-Output dieses Törns; das
-    // bindet die Gegenseite an eine reale Schuld (nur Trip-Crew) UND den
-    // Betrag. Gespeichert wird der KANONISCHE Betrag, damit all_debts_settled
-    // (exakter Vergleich) matcht und der Purge nicht blockiert.
-    const { data: debtRows } = await supabase.rpc("simplify_debts", { p_trip_id: trip_id });
-    const match = ((debtRows ?? []) as Array<{ from_person_id: string; to_person_id: string; amount: number | string }>)
-      .find(
-        (d) =>
-          d.from_person_id === from_person_id &&
-          d.to_person_id === to_person_id &&
-          Math.abs(Number(d.amount) - amount) < 0.005,
-      );
-    if (!match) {
+    // Fund S-6: from/to/amount kommen aus dem Formular. `settle_debt` bucht
+    // nur, was simplify_debts gerade wirklich verlangt (reale Schuld, nur
+    // Törn-Crew, kanonischer Betrag) — unter einer Törn-Sperre, damit zwei
+    // gleichzeitige Klicks nicht doppelt buchen.
+    const { data: rows, error } = await supabase.rpc("settle_debt", {
+      p_trip_id: trip_id,
+      p_from: from_person_id,
+      p_to: to_person_id,
+      p_amount: amount,
+      p_by: auth.personId,
+    });
+    if (error) {
+      console.error("[bordkasse:db]", error.message);
+      return { ok: false, message: "Bezahlt-Status konnte nicht gespeichert werden. Bitte erneut versuchen." };
+    }
+    const row = ((rows ?? []) as Array<{ id: string; amount: number | string }>)[0];
+    if (!row) {
+      // Schon abgehakt (Doppelklick, veraltete Seite): kein Fehler, keine zweite Mail.
+      const { data: done } = await supabase
+        .from("settled_debts")
+        .select("id")
+        .eq("trip_id", trip_id)
+        .eq("from_person_id", from_person_id)
+        .eq("to_person_id", to_person_id)
+        .eq("amount", amount)
+        .eq("applies", true);
+      if (done && done.length > 0) {
+        revalidateMoneyPaths(trip_id);
+        return { ok: true, mailsSent: 0, mailsFailed: 0, notified: false };
+      }
       return {
         ok: false,
         message: "Diese Schuld gibt es nicht (mehr). Lade die Seite neu und versuche es erneut.",
       };
     }
-    const settledAmount = Number(match.amount);
-
-    // Slice 10: nur der Wechsel „offen → bezahlt" mailt/pusht. Ein bereits
-    // gesetztes Häkchen (erneutes Setzen, Doppelklick, Auf-/Zu-Klappern per
-    // Zurücknehmen läuft über den else-Zweig und mailt ohnehin nicht) bleibt
-    // unverändert: `ignoreDuplicates` = ON CONFLICT DO NOTHING, das leere
-    // Ergebnis zeigt „war schon bezahlt". Atomar in der DB — zwei parallele
-    // Klicks mailen nicht beide.
-    const { data: inserted, error } = await supabase
-      .from("settled_debts")
-      .upsert(
-        {
-          trip_id,
-          from_person_id,
-          to_person_id,
-          amount: settledAmount,
-          settled_by_person_id: auth.personId,
-          settled_at: new Date().toISOString(),
-        },
-        { onConflict: "trip_id,from_person_id,to_person_id,amount", ignoreDuplicates: true },
-      )
-      .select("id");
-    if (error) {
-      console.error("[bordkasse:db]", error.message);
-      return { ok: false, message: "Bezahlt-Status konnte nicht gespeichert werden. Bitte erneut versuchen." };
-    }
-    const row = inserted?.[0];
-    if (!row) {
-      // Schon bezahlt: kein Audit-Eintrag, keine Mail, keine Push.
-      revalidatePath(`/trips/${trip_id}/debts`);
-      return { ok: true, mailsSent: 0, mailsFailed: 0, notified: false };
-    }
+    const settledAmount = Number(row.amount);
     await logAudit(supabase, {
       table_name: "settled_debts",
       operation: "INSERT",
@@ -191,19 +174,26 @@ export async function toggleDebtSettled(input: {
       }
     }
 
-    revalidatePath(`/trips/${trip_id}/debts`);
+    revalidateMoneyPaths(trip_id);
     return { ok: true, mailsSent, mailsFailed, notified };
   } else {
-    const { data: existing } = await supabase
+    if (!settlement_id) return { ok: false, message: "Zahlung nicht gefunden. Bitte Seite neu laden." };
+    const { data: existing, error: readError } = await supabase
       .from("settled_debts")
-      .select("id")
+      .select("id, from_person_id, to_person_id, amount")
+      .eq("id", settlement_id)
       .eq("trip_id", trip_id)
-      .eq("from_person_id", from_person_id)
-      .eq("to_person_id", to_person_id)
-      .eq("amount", amount)
       .maybeSingle();
+    if (readError) {
+      console.error("[bordkasse:db]", readError.message);
+      return { ok: false, message: "Bezahlt-Status konnte nicht entfernt werden. Bitte erneut versuchen." };
+    }
     if (existing) {
-      const { error } = await supabase.from("settled_debts").delete().eq("id", existing.id);
+      // Berechtigung gegen die Zeile prüfen, nicht gegen die Formularwerte.
+      if (!admin && auth.personId !== existing.from_person_id && auth.personId !== existing.to_person_id) {
+        return forbidden;
+      }
+      const { error } = await supabase.from("settled_debts").delete().eq("id", existing.id).eq("trip_id", trip_id);
       if (error) {
         console.error("[bordkasse:db]", error.message);
         return { ok: false, message: "Bezahlt-Status konnte nicht entfernt werden. Bitte erneut versuchen." };
@@ -214,13 +204,24 @@ export async function toggleDebtSettled(input: {
         record_id: existing.id,
         trip_id,
         actor_person_id: auth.personId,
-        payload: { from_person_id, to_person_id, amount },
+        payload: {
+          from_person_id: existing.from_person_id,
+          to_person_id: existing.to_person_id,
+          amount: Number(existing.amount),
+        },
       });
     }
   }
 
-  revalidatePath(`/trips/${trip_id}/debts`);
+  revalidateMoneyPaths(trip_id);
   return { ok: true };
+}
+
+/** Ein Häkchen ändert Salden: Schulden, Bilanz und Törn-Übersicht neu laden. */
+function revalidateMoneyPaths(tripId: string) {
+  revalidatePath(`/trips/${tripId}`);
+  revalidatePath(`/trips/${tripId}/debts`);
+  revalidatePath(`/trips/${tripId}/balance`);
 }
 
 /**

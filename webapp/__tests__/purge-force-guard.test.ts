@@ -16,6 +16,7 @@ vi.mock("@/lib/auth/authz", () => ({
 }));
 vi.mock("@/lib/queries/prepayments", () => ({ getPrepaymentPoolBalances: vi.fn() }));
 vi.mock("@/lib/queries/prepayment-items", () => ({ getItemPotBalances: vi.fn() }));
+vi.mock("@/lib/queries/surplus", () => ({ getSurpluses: vi.fn() }));
 vi.mock("@/lib/db/audit", () => ({ logAudit: vi.fn() }));
 
 import { purgeTripNow } from "@/lib/actions/trips";
@@ -23,6 +24,7 @@ import { requireSkipperOrAdmin, requireTripOwnerOrAdmin } from "@/lib/auth/authz
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
 import { getItemPotBalances } from "@/lib/queries/prepayment-items";
+import { getSurpluses } from "@/lib/queries/surplus";
 
 const TRIP = "aaaaaaaa-0000-4000-8000-000000000001";
 const P1 = "aaaaaaaa-0000-4000-8000-000000000002";
@@ -37,6 +39,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue([{ person_id: P1, soll: 100, paid: 100, balance: 0 }]);
   vi.mocked(getItemPotBalances).mockReset().mockResolvedValue(new Map([[P1, 0]]));
+  vi.mocked(getSurpluses).mockReset().mockResolvedValue([]);
 });
 
 describe("purgeTripNow force", () => {
@@ -61,6 +64,16 @@ describe("purgeTripNow force", () => {
     expect(r.ok).toBe(false);
     expect(r.message).toContain("weiteren Zahlungen");
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("in die Bordkasse übernommener Überschuss gilt nicht als offen", async () => {
+    vi.mocked(getPrepaymentPoolBalances).mockResolvedValue([{ person_id: P1, soll: 100, paid: 140, balance: 40 }]);
+    vi.mocked(getItemPotBalances).mockResolvedValue(new Map([[P1, 20], ["payee", -20]]));
+    vi.mocked(getSurpluses).mockResolvedValue([
+      { person_id: P1, advancer_id: "adv", amount: 40, item_id: null },
+      { person_id: P1, advancer_id: "payee", amount: 20, item_id: "item" },
+    ]);
+    expect((await purgeTripNow(TRIP, true)).ok).toBe(true);
   });
 
   it("Eigentümer, alles ausgeglichen → erlaubt", async () => {

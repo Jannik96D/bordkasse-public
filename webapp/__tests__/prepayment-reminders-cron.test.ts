@@ -49,6 +49,7 @@ function makeSupabaseMock(opts: { logInsertError?: { code: string; message: stri
               gte: () => ({
                 lte: () => Promise.resolve({ data: tranches, error: null }),
               }),
+              in: () => ({ order: () => Promise.resolve({ data: tranches, error: null }) }),
             }),
           };
         case "trips":

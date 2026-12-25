@@ -27,6 +27,8 @@ interface Props {
   cabins: CabinType[];
   tranches: Tranche[];
   obligations: Obligation[];
+  /** Personen, die nicht mitzahlen (gleichmäßig/zeitanteilig). */
+  excludedIds?: string[];
 }
 
 interface CabinDraft {
@@ -44,7 +46,7 @@ interface TrancheDraft {
   percent: string;
 }
 
-export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, cabins, tranches, obligations }: Props) {
+export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, cabins, tranches, obligations, excludedIds = [] }: Props) {
   const vocab = tripVocab(tripType);
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
@@ -83,6 +85,9 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
     for (const o of obligations) m[o.person_id] = formatAmount(o.total_amount);
     return m;
   });
+
+  // Abgewählte statt Ausgewählte: neu angelegte Crew ist damit angehakt.
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set(excludedIds));
 
   // Tranchen
   const [trancheDrafts, setTrancheDrafts] = useState<TrancheDraft[]>(
@@ -152,6 +157,10 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
           }))
         : [],
       obligations: obligationsPayload,
+      participant_ids:
+        splitMethod === "gleichmaessig" || splitMethod === "zeitanteilig"
+          ? members.filter((m) => !excluded.has(m.id)).map((m) => m.id)
+          : undefined,
     };
 
     const fd = new FormData();
@@ -445,6 +454,31 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
           {(splitMethod === "gleichmaessig" || splitMethod === "zeitanteilig") && (
             <div className="space-y-3">
               <CrewQuickAdd tripId={tripId} memberCount={members.length} vocab={vocab} />
+              <fieldset className="rounded-md border border-rule p-3 text-sm">
+                <legend className="px-1 text-ink-soft">Wer zahlt mit?</legend>
+                <ul>
+                  {members.map((m) => (
+                    <li key={m.id}>
+                      <label className="flex min-h-[44px] items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={!excluded.has(m.id)}
+                          onChange={(e) =>
+                            setExcluded((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.delete(m.id);
+                              else next.add(m.id);
+                              return next;
+                            })
+                          }
+                          className="h-5 w-5 accent-primary"
+                        />
+                        <span className="min-w-0 truncate">{m.display_name}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </fieldset>
             </div>
           )}
 

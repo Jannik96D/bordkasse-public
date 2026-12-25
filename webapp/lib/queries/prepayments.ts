@@ -3,6 +3,7 @@
  * Spec: docs/prepayments.md
  */
 
+import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { cache } from "react";
 import { readClient } from "@/lib/supabase/read-client";
 import type { PrepaymentSplitMethod } from "@/lib/validation/prepayment-schema";
@@ -171,11 +172,9 @@ export async function getPrepaymentPoolBalances(tripId: string): Promise<Prepaym
       .select("person_id, total_amount")
       .eq("trip_id", tripId),
     supabase
-      .from("transactions")
-      .select("type, amount, credit_from, confirmed_at")
-      .eq("trip_id", tripId)
-      .not("tranche_id", "is", null)
-      .is("deleted_at", null),
+      .from("v_pool_credits")
+      .select("credit_from, credit_to, amount, is_refund")
+      .eq("trip_id", tripId),
   ]);
   // Fail-loud statt „0 Zeilen": ein verschluckter Lesefehler auf einer der
   // beiden Seiten sieht auf der Bilanz-Seite wie „Soll 0 / alles bezahlt" aus
@@ -187,23 +186,19 @@ export async function getPrepaymentPoolBalances(tripId: string): Promise<Prepaym
   const sollById = new Map<string, number>();
   for (const o of oblRows ?? []) sollById.set(o.person_id, Number(o.total_amount));
 
-  // PR 4 / Fix 5: wie v_prepayment_payments (0025_self_payment_confirmation.sql)
-  // zählt JEDE bestätigte Anzahlungs-Gutschrift von credit_from als Pool-
-  // Beitrag dieser Person — unabhängig davon, an wen sie ging (credit_to).
-  // Die vorherige Zusatzbedingung `credit_to === advancerId || Selbst-Credit`
-  // war eine veraltete, striktere Bedingung als die SQL-View: nach einem
-  // Crewwechsel (PR 4 / Fix 1) hängt eine übernommene Zahlung zwar weiterhin
-  // korrekt an credit_from = B, aber ihr ursprüngliches credit_to zeigte auf
-  // den DAMALIGEN Vorstrecker — bei einem (aktuell noch nicht zugelassenen,
-  // aber für Konsistenz relevanten) Vorstrecker-Wechsel wäre eine solche
-  // Zahlung hier verschluckt worden (isToAdvancer wird false), obwohl
-  // v_prepayment_payments sie weiterhin zählt. Beide Datenquellen sollen
-  // dieselbe Grundgesamtheit liefern.
+  // `v_pool_credits` (0068) liefert nur bestätigte, nicht gelöschte Anzahlungs-
+  // Gutschriften, unabhängig davon, an wen sie gingen (nach einem Wechsel der
+  // vorstreckenden Person zeigt credit_to auf die frühere). Eine Rückzahlung
+  // (`is_refund`) mindert die Einzahlung der Person, die das Geld zurückbekommt,
+  // und ist keine Einzahlung der vorstreckenden Person — sonst bliebe der Pool
+  // dauerhaft „offen" und sperrte die Sofort-Löschung (purgeTripNow).
   const paidById = new Map<string, number>();
+  const add = (id: string | null, v: number) => {
+    if (id) paidById.set(id, (paidById.get(id) ?? 0) + v);
+  };
   for (const t of txRows ?? []) {
-    if (!t.confirmed_at) continue;
-    if (t.type !== "credit" || !t.credit_from) continue;
-    paidById.set(t.credit_from, (paidById.get(t.credit_from) ?? 0) + Number(t.amount));
+    if (t.is_refund) add(t.credit_to, -Number(t.amount));
+    else add(t.credit_from, Number(t.amount));
   }
 
   const ids = new Set<string>([...sollById.keys(), ...paidById.keys()]);
@@ -422,11 +417,8 @@ async function planNavShow(tripId: string, viewer: NavViewer): Promise<boolean> 
   const openFor = (personId: string): number => {
     const totalSoll = sollByPerson.get(personId) ?? 0;
     if (totalSoll <= 0) return 0;
-    return tranches.reduce((sum, t) => {
-      const soll = (totalSoll * t.percent) / 100;
-      const paid = paidByKey.get(`${t.id}::${personId}`) ?? 0;
-      return sum + Math.max(0, soll - paid);
-    }, 0);
+    const netted = netPersonRates(totalSoll, tranches, (tid) => paidByKey.get(`${tid}::${personId}`) ?? 0);
+    return [...netted.values()].reduce((sum, r) => sum + r.open, 0);
   };
 
   if (!isManager) {
@@ -446,3 +438,15 @@ async function planNavShow(tripId: string, viewer: NavViewer): Promise<boolean> 
   return anyCrewOpen || anyPending || advancerOwes;
 }
 
+
+/** Personen, die bewusst nicht in der Anzahlung sind (`trip_members.in_prepayment`). */
+export async function getPlanExclusions(tripId: string): Promise<string[]> {
+  const supabase = await readClient();
+  const { data, error } = await supabase
+    .from("trip_members")
+    .select("person_id")
+    .eq("trip_id", tripId)
+    .eq("in_prepayment", false);
+  if (error) throw new Error(`Auswahl zur Anzahlung konnte nicht geladen werden: ${error.message}`);
+  return (data ?? []).map((r) => r.person_id as string);
+}

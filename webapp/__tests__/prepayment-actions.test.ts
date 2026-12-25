@@ -70,6 +70,8 @@ function makeSupabase(
     b.select = self;
     b.eq = self;
     b.in = self;
+    b.not = self;
+    b.is = self;
     b.upsert = () => { writes?.push(`upsert:${table}`); return Promise.resolve({ error: null }); };
     b.insert = () => { writes?.push(`insert:${table}`); return Promise.resolve({ error: null }); };
     b.delete = () => { writes?.push(`delete:${table}`); return b; };
@@ -101,7 +103,7 @@ function makeSupabase(
     };
     return b;
   };
-  return { from: (table: string) => make(table) };
+  return { from: (table: string) => make(table), rpc: () => Promise.resolve({ error: null }) };
 }
 
 function planFormData(payload: Record<string, unknown>): FormData {
