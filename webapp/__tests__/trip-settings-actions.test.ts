@@ -11,8 +11,8 @@
 // Fund 2: `deleteTrip` nutzte `requireSkipperOrAdmin` (lässt JEDEN
 // Co-Skipper hart löschen) ohne jede Prüfung auf vorhandene Buchungen oder
 // bereits verschickte Abrechnung. Jetzt: nur Original-Skipper/Admin
-// (`requireTripOwnerOrAdmin`), Block bei offenen Buchungen ODER
-// verschickter Abrechnung, Rückgabewert statt blindem redirect.
+// (`requireTripOwnerOrAdmin`), Block bei offenen Buchungen, Rückgabewert statt
+// blindem redirect. Abgerechnete Törns: siehe delete-settled-trip.test.ts.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -154,18 +154,6 @@ describe("Fund 2 — deleteTrip enger geschützt + geblockt bei Buchungen/Abrech
 
     expect(res.ok).toBe(false);
     expect(res.message).toContain("ursprüngliche Skipper");
-  });
-
-  it("blockiert das Löschen, wenn die Abrechnung bereits verschickt wurde", async () => {
-    const supabase = makeSupabase({
-      trips: { data: { settlement_announced_at: "2026-01-01T00:00:00Z" } },
-    });
-    mockedAdminClient.mockReturnValue(supabase as never);
-
-    const res = await deleteTrip(TRIP_ID);
-
-    expect(res.ok).toBe(false);
-    expect(res.message).toMatch(/Abrechnung/);
   });
 
   it("blockiert das Löschen, wenn noch Buchungen existieren", async () => {

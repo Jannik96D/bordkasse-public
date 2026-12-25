@@ -324,6 +324,20 @@ export async function getPendingPayments(tripId: string): Promise<PendingPayment
 }
 
 /**
+ * Zahl der gemeldeten, noch nicht bestätigten Einzahlungen zur Anzahlung.
+ * Wirft bei Lesefehlern: Grundlage für „darf der Törn gelöscht werden?".
+ */
+export async function countPendingPayments(tripId: string): Promise<number> {
+  const supabase = await readClient();
+  const { count, error } = await supabase
+    .from("v_prepayment_pending")
+    .select("transaction_id", { count: "exact", head: true })
+    .eq("trip_id", tripId);
+  if (error || count === null) throw new Error(`countPendingPayments: ${error?.message ?? "kein Ergebnis"}`);
+  return count;
+}
+
+/**
  * Soll der „Anzahlung"-Eintrag in der Navigation für diesen Betrachter
  * erscheinen? Anzahlungen verschwinden bewusst aus dem Hauptsichtfeld und
  * tauchen nur auf, solange sie für die Person gerade relevant sind:
