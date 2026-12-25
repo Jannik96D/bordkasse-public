@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
   // Zahlungsdaten löschen, die keine Abrechnung mehr braucht (0069). Wirft nie.
   const payment = await cleanupPaymentDetails(supabase);
 
-  // Letzten Stand an die Leitung schicken, bevor ein liegengebliebener Törn gelöscht wird. Wirft nie.
+  // Nicht abgehakte Zahlungen an die Leitung schicken, bevor ein liegengebliebener Törn gelöscht wird. Wirft nie.
   const warnings = await sendRetentionWarnings(supabase);
 
   return NextResponse.json({

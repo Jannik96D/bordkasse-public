@@ -9,7 +9,7 @@ import { formatDate } from "@/lib/utils";
 
 /**
  * Vorwarnung vor der Zwangslöschung nach 3 Monaten (Migration 0070): Skipper und
- * Co-Skipper bekommen den letzten Stand. Ist niemand von
+ * Co-Skipper bekommen die nicht abgehakten Zahlungen. Ist niemand von
  * ihnen erreichbar, geht die Mail an die Admins, sonst bliebe der Törn liegen.
  *
  * Erst senden, dann `retention_delete_on` setzen: Nur eine zugestellte Mail gibt
@@ -50,27 +50,28 @@ export async function sendRetentionWarnings(
 
 async function warnTrip(supabase: SupabaseAdmin, due: Due) {
   const id = due.trip_id;
-  const [trip, members, kitty, debtRows, pool, itemSoll, itemPaid, pendingRows] = await Promise.all([
+  const [trip, members, debtRows, pool, itemSoll, itemPaid, pendingRows, plan, items] = await Promise.all([
     supabase
       .from("trips")
       .select("name, start_date, end_date, trip_type, skipper_id, settlement_announced_at")
       .eq("id", id)
       .single(),
     supabase.from("trip_members").select("person_id, is_skipper, person:persons(display_name)").eq("trip_id", id),
-    supabase.from("v_balances_bordkasse_only").select("person_id, balance").eq("trip_id", id),
     supabase.rpc("simplify_debts", { p_trip_id: id }),
     getPrepaymentPoolBalances(id, supabase),
-    supabase.from("prepayment_item_obligations").select("person_id, amount").eq("trip_id", id),
-    supabase.from("v_prepayment_item_payments").select("person_id, paid_amount").eq("trip_id", id),
+    supabase.from("prepayment_item_obligations").select("item_id, person_id, amount").eq("trip_id", id),
+    supabase.from("v_prepayment_item_payments").select("item_id, person_id, paid_amount").eq("trip_id", id),
     supabase
       .from("transactions")
-      .select("credit_from, amount")
+      .select("credit_from, amount, item_id")
       .eq("trip_id", id)
       .eq("type", "credit")
       .is("confirmed_at", null)
       .is("deleted_at", null),
+    supabase.from("prepayment_plan").select("advancer_person_id").eq("trip_id", id).maybeSingle(),
+    supabase.from("prepayment_items").select("id, payee_person_id").eq("trip_id", id),
   ]);
-  for (const r of [trip, members, kitty, debtRows, itemSoll, itemPaid, pendingRows]) {
+  for (const r of [trip, members, debtRows, itemSoll, itemPaid, pendingRows, plan, items]) {
     if (r.error) throw new Error(`Stand konnte nicht geladen werden (${r.error.code ?? "unbekannt"})`);
   }
 
@@ -92,21 +93,36 @@ async function warnTrip(supabase: SupabaseAdmin, due: Due) {
     .map((p) => ({ email: p.email as string, name: nameById.get(p.person_id) ?? "Skipper" }));
 
   const name = (personId: string | null) => (personId && nameById.get(personId)) || "Unbekannt";
-  const kittyById = new Map((kitty.data ?? []).map((k) => [k.person_id as string, Number(k.balance)]));
-  const balances = [...new Set([...nameById.keys(), ...kittyById.keys()])].map((p) => ({
-    name: name(p),
-    balance: kittyById.get(p) ?? 0,
-  }));
-
-  const prep = new Map(pool.map((p) => [p.person_id, { paid: p.paid, soll: p.soll }]));
-  const addPrep = (personId: string, paid: number, soll: number) => {
-    const cur = prep.get(personId) ?? { paid: 0, soll: 0 };
-    prep.set(personId, { paid: cur.paid + paid, soll: cur.soll + soll });
+  // Je Topf (Anzahlung bzw. eine weitere Zahlung) und Person rechnen: zu viel gezahlte
+  // Flüge decken keine offene Anzahlung. Wer vorstreckt, schuldet sich selbst nichts.
+  const PLAN = "plan";
+  const payee = new Map<string, string | null>([[PLAN, plan.data?.advancer_person_id ?? t.skipper_id]]);
+  for (const i of items.data ?? []) payee.set(i.id, i.payee_person_id);
+  const pots = new Map<string, { person: string; open: number; reported: number }>();
+  const addPot = (pot: string, person: string, open: number, reported: number) => {
+    if (payee.get(pot) === person) return;
+    const key = `${pot}|${person}`;
+    const cur = pots.get(key) ?? { person, open: 0, reported: 0 };
+    pots.set(key, { person, open: cur.open + open, reported: cur.reported + reported });
   };
-  for (const o of itemSoll.data ?? []) addPrep(o.person_id, 0, Number(o.amount));
-  for (const o of itemPaid.data ?? []) addPrep(o.person_id, Number(o.paid_amount), 0);
-  const prepayments = [...prep].map(([p, v]) => ({ name: name(p), ...v }));
-  const pending = (pendingRows.data ?? []).map((t) => ({ name: name(t.credit_from), amount: Number(t.amount) }));
+  for (const p of pool) addPot(PLAN, p.person_id, p.soll - p.paid, 0);
+  for (const o of itemSoll.data ?? []) addPot(o.item_id, o.person_id, Number(o.amount), 0);
+  for (const o of itemPaid.data ?? []) addPot(o.item_id, o.person_id, -Number(o.paid_amount), 0);
+  for (const r of pendingRows.data ?? []) addPot(r.item_id ?? PLAN, r.credit_from, 0, Number(r.amount));
+
+  const byPerson = new Map<string, { amount: number; pending: number; extra: number }>();
+  for (const { person, open, reported } of pots.values()) {
+    const amount = open > 0.005 ? open : 0;
+    const pending = Math.min(reported, amount);
+    if (amount === 0 && reported === 0) continue;
+    const cur = byPerson.get(person) ?? { amount: 0, pending: 0, extra: 0 };
+    byPerson.set(person, {
+      amount: cur.amount + amount,
+      pending: cur.pending + pending,
+      extra: cur.extra + reported - pending,
+    });
+  }
+  const openPrepayments = [...byPerson].map(([p, v]) => ({ name: name(p), ...v }));
 
   type Debt = { from_name: string; to_name: string; amount: number | string };
   const debts = ((debtRows.data ?? []) as Debt[]).map((d) => ({ from: d.from_name, to: d.to_name, amount: Number(d.amount) }));
@@ -122,10 +138,8 @@ async function warnTrip(supabase: SupabaseAdmin, due: Due) {
         tripType: t.trip_type === "other" ? "other" : "sailing",
         deleteOn: formatDate(due.delete_on),
         settlementAnnounced: !!t.settlement_announced_at,
-        balances,
         debts,
-        prepayments,
-        pending,
+        openPrepayments,
         appUrl: `${appOrigin()}/trips/${id}`,
       }),
     }));

@@ -10,56 +10,58 @@ export type RetentionWarningParams = {
   /** Löschtag, fertig formatiert. */
   deleteOn: string;
   settlementAnnounced: boolean;
-  /** Bordkasse-Salden (+ = bekommt noch, − = zahlt noch). */
-  balances: { name: string; balance: number }[];
-  /** Anzahlung und weitere Zahlungen: eingezahlt und Soll je Person. */
-  prepayments: { name: string; paid: number; soll: number }[];
-  /** Gemeldete, noch nicht bestätigte Einzahlungen. */
-  pending: { name: string; amount: number }[];
-  /** Offene Überweisungen aus simplify_debts. */
+  /** Nicht abgehakte Überweisungen aus simplify_debts. */
   debts: { from: string; to: string; amount: number }[];
+  /** Nicht als eingezahlt bestätigte Anzahlungen und weitere Zahlungen, `pending` = davon
+   *  gemeldet, `extra` = gemeldet, ohne dass dort noch etwas offen ist. */
+  openPrepayments: { name: string; amount: number; pending: number; extra: number }[];
   appUrl: string;
 };
 
-const saldo = (n: number) =>
-  n > 0.005 ? `bekommt noch ${fmtEuro(n)}` : n < -0.005 ? `zahlt noch ${fmtEuro(-n)}` : "ausgeglichen";
-
-/** Letzter Stand an die Leitung, bevor ein nicht abgeschlossener Törn gelöscht wird. */
+/** Nicht abgehakte Zahlungen an die Leitung, bevor ein nicht abgeschlossener Törn gelöscht wird. */
 export function renderRetentionWarningMail(p: RetentionWarningParams): { html: string; text: string; subject: string } {
   const vocab = tripVocab(p.tripType);
   const tripName = cleanLine(p.tripName);
   const subject = `${tripName}: Daten werden am ${p.deleteOn} gelöscht`;
-  const reason = p.settlementAnnounced ? "Es sind noch nicht alle Zahlungen abgehakt." : "Die Abrechnung wurde noch nicht verschickt.";
-  const intro = `„${tripName}“ ist lange vorbei, aber noch nicht abgeschlossen: ${reason} Am ${p.deleteOn} löscht die App die personenbezogenen Daten automatisch, auch wenn dann noch etwas offen ist. Hier ist der heutige Stand für dich.`;
+  const hasOpen = p.debts.length > 0 || p.openPrepayments.length > 0;
+  const reason = !p.settlementAnnounced
+    ? "Die Abrechnung wurde noch nicht verschickt."
+    : hasOpen
+      ? "Es sind noch nicht alle Zahlungen abgehakt."
+      : "Die Daten sind noch gespeichert.";
+  const intro = `„${tripName}“ ist lange vorbei, aber noch nicht abgeschlossen: ${reason} Am ${p.deleteOn} löscht die App die personenbezogenen Daten automatisch, auch wenn dann noch etwas offen ist.`;
+  const note = hasOpen
+    ? "Diese Zahlungen sind unklar, weil sie noch nicht abgehakt oder bestätigt sind. Vielleicht ist das Geld schon angekommen:"
+    : "Unklare Zahlungen gibt es keine.";
   const extension = p.settlementAnnounced ? "" : " Verschickst du die Abrechnung noch, gilt eine neue Frist: 3 Monate ab dem Versand.";
   const hint = `Bis dahin kannst du alles noch in der App ansehen und abschließen.${extension} Sind die Abrechnung verschickt und alle Zahlungen abgehakt, wird in der folgenden Nacht gelöscht. Die Statistik bleibt ohne Personenbezug erhalten. Diese Mail enthält Daten der ${vocab.crew}: Bitte lösche sie, wenn du sie nicht mehr brauchst.`;
 
-  const sections: { title: string; lines: string[] }[] = [
-    { title: `Stand ${vocab.kitty}`, lines: p.balances.map((b) => `${b.name}: ${saldo(b.balance)}`) },
-    {
-      title: "Offene Zahlungen",
-      lines: p.debts.length ? p.debts.map((d) => `${d.from} zahlt ${fmtEuro(d.amount)} an ${d.to}`) : ["Keine"],
-    },
-  ];
-  if (p.prepayments.length > 0) {
+  const sections: { title: string; lines: string[] }[] = [];
+  if (p.debts.length > 0) {
     sections.push({
-      title: "Anzahlung und weitere Zahlungen",
-      lines: p.prepayments.map((x) => `${x.name}: ${fmtEuro(x.paid)} von ${fmtEuro(x.soll)} eingezahlt`),
+      title: `${vocab.kitty}: noch nicht abgehakt`,
+      lines: p.debts.map((d) => `${d.from} an ${d.to}: ${fmtEuro(d.amount)}`),
     });
   }
-  if (p.pending.length > 0) {
+  if (p.openPrepayments.length > 0) {
     sections.push({
-      title: "Gemeldet, aber nicht bestätigt",
-      lines: p.pending.map((x) => `${x.name}: ${fmtEuro(x.amount)}`),
+      title: "Anzahlung und weitere Zahlungen: noch nicht bestätigt",
+      lines: p.openPrepayments.flatMap((o) => [
+        ...(o.amount > 0.005
+          ? [`${o.name}: ${fmtEuro(o.amount)}${o.pending > 0.005 ? ` (davon gemeldet: ${fmtEuro(o.pending)})` : ""}`]
+          : []),
+        ...(o.extra > 0.005 ? [`${o.name}: ${fmtEuro(o.extra)} zusätzlich gemeldet`] : []),
+      ]),
     });
   }
 
   const body = `
             <tr>
               <td style="padding:32px 32px 8px 32px;">
-                <h2 style="margin:0 0 12px 0;font-size:18px;font-weight:600;color:#1D4281;">Letzter Stand vor der Löschung</h2>
+                <h2 style="margin:0 0 12px 0;font-size:18px;font-weight:600;color:#1D4281;">Unklare Zahlungen vor der Löschung</h2>
                 <p style="margin:0 0 12px 0;font-size:15px;line-height:1.55;color:#1A2533;">Hi ${escapeHtml(p.recipientName)},</p>
                 <p style="margin:0 0 12px 0;font-size:15px;line-height:1.55;color:#1A2533;">${escapeHtml(intro)}</p>
+                <p style="margin:0 0 12px 0;font-size:15px;line-height:1.55;color:#1A2533;">${escapeHtml(note)}</p>
 ${sections
   .map(
     (s) => `                <h3 style="margin:16px 0 6px 0;font-size:15px;font-weight:600;color:#1D4281;">${escapeHtml(s.title)}</h3>
@@ -74,12 +76,14 @@ ${renderHintBlock(hint)}`;
   return {
     subject,
     html: renderMailShell({ title: subject, preheader: reason, subtitle: `${tripName} · ${p.tripDates}`, body }),
-    text: `Letzter Stand vor der Löschung
+    text: `Unklare Zahlungen vor der Löschung
 ${tripName} · ${p.tripDates}
 
 Hi ${p.recipientName},
 
 ${intro}
+
+${note}
 
 ${sections.map((s) => `${s.title}\n${s.lines.map((l) => `  • ${l}`).join("\n")}`).join("\n\n")}
 

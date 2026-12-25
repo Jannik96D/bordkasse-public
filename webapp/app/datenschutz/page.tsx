@@ -66,7 +66,7 @@ export default function DatenschutzPage() {
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion
               (faire Abrechnung) verschickt die App E-Mails an die betroffenen
               Crewmitglieder, etwa die Abrechnung am Törnende, Zahlungs- und
-              Anzahlungserinnerungen, der letzte Stand an den Skipper vor der automatischen
+              Anzahlungserinnerungen, eine Übersicht nicht abgehakter Zahlungen an den Skipper vor der automatischen
               Löschung (siehe §&nbsp;5) sowie Bestätigungen, wenn jemand eine Zahlung
               als erledigt markiert. Diese Mails enthalten dabei auch Daten anderer
               Crewmitglieder dieses Törns: Anzeigenamen, Salden und die Beträge der
@@ -183,8 +183,8 @@ export default function DatenschutzPage() {
             auch wenn noch Zahlungen offen sind. Wurde die Abrechnung erst nach dem Törn verschickt,
             zählen die 3 Monate ab dem Versand. Bis dahin bleiben die Daten erhalten, damit offene
             Zahlungen nachvollziehbar sind. Mindestens 14 Tage vor dieser Löschung schickt die App
-            den Skippern bzw. der Reiseleitung eine E-Mail mit dem letzten Stand: Anzeigenamen,
-            Salden sowie geleistete, gemeldete und offene Zahlungen. Ist von ihnen niemand per
+            den Skippern bzw. der Reiseleitung eine E-Mail mit den Zahlungen, die noch nicht
+            abgehakt oder bestätigt sind (Anzeigenamen und Beträge). Ist von ihnen niemand per
             E-Mail erreichbar, geht sie an die Admins der App. Erst wenn diese E-Mail verschickt ist, wird gelöscht. Klappt
             der Versand nicht, verschiebt sich die Löschung entsprechend.
           </p>
