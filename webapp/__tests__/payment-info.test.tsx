@@ -36,3 +36,19 @@ it("zugeklappt wird nichts geladen", async () => {
   await act(async () => { hydrateRoot(box, el); });
   expect(loadPaymentInfo).not.toHaveBeenCalled();
 });
+
+it("Wero steht zuerst, PayPal zuletzt (auch nach dem QR-Code)", async () => {
+  vi.mocked(loadPaymentInfo).mockResolvedValueOnce({
+    ok: true,
+    data: {
+      weroId: "+4915112345678", accountHolder: "Anna", iban: "DE89370400440532013000", ibanFormatted: "DE89 3704",
+      amount: "5,00", reference: "T, Ben", paypalUrl: "https://paypal.me/anna/5.00EUR", qr: "data:image/png;base64,AA==",
+    },
+  });
+  const box = mount(true);
+  await act(async () => { hydrateRoot(box, el); });
+  const html = box.innerHTML;
+  const order = [">Wero<", ">IBAN<", "data:image/png", "paypal.me"].map((x) => html.indexOf(x));
+  expect(order.every((i) => i > 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});

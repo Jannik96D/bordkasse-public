@@ -273,7 +273,7 @@ const features: Feature[] = [
           jemand anderes für die beiden ab, steht der Name dabei.
         </p>
         <p className="mt-2">
-          Bekommst du Geld, kannst du nach der Abrechnung Wero, PayPal oder IBAN
+          Bekommst du Geld, kannst du nach der Abrechnung Wero, IBAN oder PayPal
           für genau die Personen freigeben, die dir etwas schulden. Sie sehen
           dann hier, wohin sie überweisen, bei einer IBAN samt QR-Code für die
           Banking-App. Sind alle Zahlungen da, löscht die App die Daten. Ist eine Woche

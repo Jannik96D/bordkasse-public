@@ -87,17 +87,6 @@ export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; to
             Wero: In deiner Banking-App „Wero“ öffnen und die Nummer oder Adresse einfügen.
           </p>
         )}
-        {data.paypalUrl && (
-          <a
-            href={data.paypalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-touch items-center gap-2 rounded-md border border-primary px-4 font-medium text-primary hover:bg-primary hover:text-paper"
-          >
-            Mit PayPal zahlen
-            <ExternalLink className="h-4 w-4" aria-hidden />
-          </a>
-        )}
         {data.qr && (
           <div>
             {/* eslint-disable-next-line @next/next/no-img-element -- data:-URL, nichts zu optimieren */}
@@ -112,6 +101,18 @@ export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; to
               Mit der Banking-App von einem anderen Gerät scannen oder als Screenshot dort öffnen.
             </p>
           </div>
+        )}
+        {/* Feste Reihenfolge: Wero zuerst, PayPal immer zuletzt. */}
+        {data.paypalUrl && (
+          <a
+            href={data.paypalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-touch items-center gap-2 rounded-md border border-primary px-4 font-medium text-primary hover:bg-primary hover:text-paper"
+          >
+            Mit PayPal zahlen
+            <ExternalLink className="h-4 w-4" aria-hidden />
+          </a>
         )}
       </div>
       )}
