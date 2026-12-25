@@ -389,7 +389,7 @@ const features: Feature[] = [
           70 % Endzahlung kurz vor dem Törn. Die App benennt sie automatisch
           durch (1. Anzahlung, 2. Anzahlung … Endzahlung); die Summe muss
           100 % ergeben.
-          Eine WhatsApp-Vorlage und deine Handynummer oder E-Mail-Adresse für Wero lassen sich
+          Eine WhatsApp-Vorlage und der Wero-Kontakt der vorstreckenden Person lassen sich
           ebenfalls hier hinterlegen.
         </p>
       </>

@@ -73,7 +73,8 @@ export function PaymentDetailsBlock({
         )}
         {state.status === "ok" && (
           <p className="text-sm text-success" role="status">
-            {state.cleared ? "Zahlungsdaten gelöscht." : "Zahlungsdaten gespeichert."}
+            {state.cleared ? "Zahlungsdaten gelöscht."
+              : `Zahlungsdaten gespeichert.${state.wero ? ` Wero: ${state.wero}` : ""}`}
           </p>
         )}
         <button

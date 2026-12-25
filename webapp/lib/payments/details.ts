@@ -50,20 +50,24 @@ export function normalizePaypal(raw: string): string | null | undefined {
 
 /**
  * Wero findet Personen über Handynummer oder E-Mail-Adresse. Nummern werden
- * international gespeichert („0151 …" → „+49151…"), damit sie auch bei einer
- * Crew aus mehreren Ländern stimmen. undefined = ungültig, null = leer.
+ * international gespeichert. +49 ergänzt die App nur bei eindeutig deutschen
+ * Mobilnummern (015/016/017): eine französische „06 …" oder belgische „0470 …"
+ * würde sonst still zur Nummer einer fremden Person. Alles andere braucht die
+ * Ländervorwahl. undefined = ungültig, null = leer.
  */
 export function normalizeWero(raw: string): string | null | undefined {
-  const v = raw.trim();
+  // Unsichtbare Richtungszeichen kommen beim Kopieren aus den Kontakten mit.
+  const v = raw.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069]/g, "").trim();
   if (!v) return null;
   if (v.includes("@")) {
-    const mail = v.toLowerCase();
-    return mail.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail) ? mail : undefined;
+    const mail = v.replace(/^mailto:/i, "").toLowerCase();
+    return mail.length <= 254 && /^[^\s@:]+@[^\s@]+\.[^\s@]+$/.test(mail) ? mail : undefined;
   }
-  // „+49 (0)151 …": die eingeklammerte Null gehört nicht zur Nummer.
-  const digits = v.replace(/\(0\)/g, "").replace(/[\s\u00a0()/.-]/g, "");
-  const intl = digits.startsWith("00") ? `+${digits.slice(2)}` : digits.startsWith("0") ? `+49${digits.slice(1)}` : digits;
-  return /^\+[1-9]\d{7,14}$/.test(intl) ? intl : undefined;
+  let n = v.replace(/[\s\u00a0()/.\u2010-\u2015-]/g, "").replace(/^00/, "+");
+  if (/^01[567]\d{8,9}$/.test(n)) n = `+49${n.slice(1)}`;
+  n = n.replace(/^\+490/, "+49"); // „+49 (0)151 …"
+  if (n.startsWith("+49")) return /^\+491[567]\d{8,9}$/.test(n) ? n : undefined;
+  return /^\+[1-9]\d{7,14}$/.test(n) ? n : undefined;
 }
 
 export function paypalUrl(handle: string, amount: number): string {

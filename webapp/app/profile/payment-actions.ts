@@ -7,7 +7,7 @@ import { isValidIban, normalizeIban, normalizePaypal, normalizeWero } from "@/li
 
 export type PaymentDetailsState =
   | { status: "idle" }
-  | { status: "ok"; cleared: boolean }
+  | { status: "ok"; cleared: boolean; /** So gespeichert, zur Kontrolle. */ wero?: string }
   | { status: "error"; message: string; field?: "wero" | "iban" | "account_holder" | "paypal" };
 
 /** Eigene Zahlungsdaten speichern. Immer nur für die angemeldete Person. */
@@ -31,7 +31,7 @@ export async function savePaymentDetails(
     return {
       status: "error",
       field: "wero",
-      message: "Bitte gib eine Handynummer (z. B. 0151 12345678) oder eine E-Mail-Adresse ein.",
+      message: "Bitte gib eine Handynummer oder E-Mail-Adresse ein. Bei Nummern aus anderen Ländern gehört die Vorwahl dazu, z. B. +33.",
     };
   }
 
@@ -85,5 +85,5 @@ export async function savePaymentDetails(
     return failed;
   }
   revalidatePath("/profile");
-  return { status: "ok", cleared: false };
+  return { status: "ok", cleared: false, ...(wero ? { wero } : {}) };
 }

@@ -49,9 +49,15 @@ describe("PayPal", () => {
 describe("Wero", () => {
   it.each([
     ["0151 123 456 78", "+4915112345678"], ["+49 151/12345678", "+4915112345678"], ["0049-151-12345678", "+4915112345678"],
-    ["+49 (0)151 12345678", "+4915112345678"], ["+43 660 1234567", "+436601234567"], [" Anna@Example.test ", "anna@example.test"],
+    ["+49 (0)151 12345678", "+4915112345678"], ["+43 660 1234567", "+436601234567"],
+    ["+49 0151 12345678", "+4915112345678"], ["0049 0151 12345678", "+4915112345678"], ["(0)151 12345678", "+4915112345678"],
+    ["0151\u201312345678", "+4915112345678"], ["\u202a+49 151 12345678\u202c", "+4915112345678"],
+    ["+33 6 12 34 56 78", "+33612345678"], ["mailto:anna@example.test", "anna@example.test"], [" Anna@Example.test ", "anna@example.test"],
   ])("%s → %s", (raw, v) => expect(normalizeWero(raw)).toBe(v));
-  it.each(["anna", "123", "0151 12x", "a@b", "a b@example.test", "+0151 12345678", "https://evil.example"])(
+  it.each([
+    "06 12 34 56 78", "0470 12 34 56", "0660 1234567", // ohne Ländervorwahl nicht eindeutig
+    "030 1234567", "0151 123", "+49151123", // Festnetz, abgeschnitten
+    "anna", "123", "0151 12x", "a@b", "a b@example.test", "+0151 12345678", "https://evil.example"])(
     "lehnt %s ab", (v) => expect(normalizeWero(v)).toBeUndefined());
   it("leer ist erlaubt", () => expect(normalizeWero(" ")).toBeNull());
   it("Wero allein genügt, ohne IBAN und ohne QR-Code", async () => {
@@ -127,7 +133,7 @@ describe("savePaymentDetails", () => {
   });
   it("nur Wero ist erlaubt", async () => {
     const f = setup();
-    expect(await savePaymentDetails({ status: "idle" }, form({ wero: "0151 12345678" }))).toEqual({ status: "ok", cleared: false });
+    expect(await savePaymentDetails({ status: "idle" }, form({ wero: "0151 12345678" }))).toEqual({ status: "ok", cleared: false, wero: "+4915112345678" });
     expect(f.rows("person_payment_details")).toMatchObject([{ person_id: ME, wero_id: "+4915112345678", iban: null, account_holder: null }]);
   });
   it("leere Felder löschen nur den eigenen Eintrag", async () => {
