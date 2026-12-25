@@ -1,5 +1,8 @@
 import "server-only";
-import webpush from "web-push";
+// Benannte Importe: web-push 4 hat keinen Default-Export mehr. @types/web-push
+// (3.x) kennt nur benannte Exporte, der Typecheck merkt einen Fehler hier nicht
+// zuverlässig → Test „echtes web-push" in __tests__/notify.test.ts.
+import { sendNotification, setVapidDetails } from "web-push";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import type { PushPayload } from "@/lib/notify/payloads";
 
@@ -18,7 +21,7 @@ function ensureConfigured(): boolean {
     return false;
   }
   try {
-    webpush.setVapidDetails(subject, publicKey, privateKey);
+    setVapidDetails(subject, publicKey, privateKey);
     configured = true;
   } catch (err) {
     // Ungültige VAPID-Konfiguration (malformter Key/Subject) darf NICHT den
@@ -90,7 +93,7 @@ export async function sendPushToPersons(
     await Promise.all(
       subs.map(async (s) => {
         try {
-          await webpush.sendNotification(
+          await sendNotification(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
             body,
             // 24 h Time-To-Live: was der Push-Dienst bis dahin nicht zustellt,
