@@ -29,6 +29,9 @@ import { useTripVocab } from "@/components/trip-vocab-provider";
 import type { TripVocab } from "@/lib/trip-vocab";
 import type { TxState } from "@/lib/actions/transactions";
 import { type CurrencyChoice } from "@/lib/rates/options";
+import { Check } from "lucide-react";
+import { InlineIcon } from "@/components/inline-icon";
+import { DisclosureSummary } from "@/components/disclosure-summary";
 
 // ── Typen ───────────────────────────────────────────────────────────────
 export type Member = {
@@ -255,10 +258,10 @@ export function TrancheField({
           „Feld gar nicht angezeigt" (nicht berechtigt) und lässt im zweiten
           Fall die bestehende Tranche-Zuordnung unangetastet. */}
       <input type="hidden" name="tranche_field_present" value="1" />
-      <summary className="cursor-pointer text-ink-soft">
+      <DisclosureSummary className="text-ink-soft">
         Anzahlungstranche zuordnen
-        {value && <span className="ml-2 text-primary">✓ aktiv</span>}
-      </summary>
+        {value && <span className="ml-2 text-primary"><InlineIcon icon={Check} />aktiv</span>}
+      </DisclosureSummary>
       <label className="mt-2 block">
         <span className="text-xs text-ink-soft">Tranche</span>
         <select
@@ -444,7 +447,7 @@ export function SharePreview({
   if (!preview || preview.rows.length === 0) return null;
   return (
     <details className="rounded-md border border-rule bg-paper-soft p-3 text-sm">
-      <summary className="cursor-pointer font-medium text-ink">Wer zahlt wie viel?</summary>
+      <DisclosureSummary className="font-medium text-ink">Wer zahlt wie viel?</DisclosureSummary>
       <ul className="mt-3 space-y-1">
         {preview.rows.map((r) => (
           <li key={r.name} className="flex items-center justify-between gap-3">
@@ -683,10 +686,10 @@ export function CurrencyField({
               Der volle Fremdbetrag ist nur nötig, wenn oben etwas rausgerechnet
               wurde (z. B. Privatkauf) — sonst = Buchungsbetrag. */}
           <details open={bankActive} className="rounded-md border border-rule bg-paper-soft p-2 text-sm">
-            <summary className="cursor-pointer text-ink-soft">
+            <DisclosureSummary className="text-ink-soft">
               Echten Bankbetrag nachtragen (optional)
-              {bankActive && <span className="ml-2 text-primary">✓ Bankbetrag eingetragen</span>}
-            </summary>
+              {bankActive && <span className="ml-2 text-primary"><InlineIcon icon={Check} />Bankbetrag eingetragen</span>}
+            </DisclosureSummary>
             <FieldGroup
               label={
                 <>

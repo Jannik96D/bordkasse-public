@@ -6,7 +6,7 @@ import { NETWORK_ERROR_MESSAGE } from "@/lib/prepayments/item-ui";
 import { movedNote, netPersonRates } from "@/lib/prepayments/net-rates";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Clock } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { useTripVocab } from "@/components/trip-vocab-provider";
@@ -24,6 +24,7 @@ import type {
   PaymentAggregate,
   PendingPayment,
 } from "@/lib/queries/prepayments";
+import { InlineIcon } from "@/components/inline-icon";
 
 interface Props {
   tripId: string;
@@ -125,7 +126,7 @@ export function CrewSelfView({ tripId, plan, tranches, obligation, payments, pen
 
       {pendingList.map((t) => (
         <p key={t.id} role="status" className="rounded-md bg-paper-soft px-3 py-2 text-xs text-ink-soft">
-          <span aria-hidden="true">⏳</span> {t.label}: Du hast <strong>{formatEuro(t.pending!.amount)}</strong> am{" "}
+          <InlineIcon icon={Clock} />{t.label}: Du hast <strong>{formatEuro(t.pending!.amount)}</strong> am{" "}
           {formatDeDate(t.pending!.date)} gemeldet — wartet auf Bestätigung durch die vorstreckende Person.
         </p>
       ))}

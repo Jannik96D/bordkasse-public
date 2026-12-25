@@ -1,10 +1,10 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import Link from "next/link";
 import { createTrip, type TripState } from "@/lib/actions/trips";
 import { todayIso } from "@/lib/utils";
 import { tripVocab, type TripType } from "@/lib/trip-vocab";
+import { BackLink } from "@/components/back-link";
 
 const initial: TripState = { status: "idle" };
 
@@ -20,9 +20,7 @@ export function NewTripForm({ isAdmin }: { isAdmin: boolean }) {
   return (
     <main className="mx-auto w-full max-w-md px-6 py-10">
       <div className="mb-6">
-        <Link href="/" className="text-sm text-ink-soft hover:text-primary">
-          ← Übersicht
-        </Link>
+        <BackLink />
       </div>
 
       <h1 className="text-2xl font-bold text-primary">
@@ -197,7 +195,7 @@ export function NewTripForm({ isAdmin }: { isAdmin: boolean }) {
           disabled={pending}
           className="w-full rounded-md bg-primary px-4 font-medium text-paper transition-colors hover:bg-navy-dark disabled:opacity-60"
         >
-          {pending ? "Lege an …" : `${vocab.trip} anlegen → ${vocab.crew} hinzufügen`}
+          {pending ? "Lege an …" : `${vocab.trip} anlegen`}
         </button>
       </form>
     </main>

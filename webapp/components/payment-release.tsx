@@ -140,7 +140,7 @@ export function PaymentRelease({
             });
             if (ok) run(() => deletePaymentDetails(tripId, purpose), "Zahlungsdaten gelöscht.");
           }}
-          className="min-h-touch rounded-md px-3 font-medium text-ink-soft underline underline-offset-2 hover:text-danger disabled:opacity-60"
+          className="-ml-1 min-h-touch rounded-md px-1 font-medium text-ink-soft underline underline-offset-2 hover:text-danger disabled:opacity-60"
         >
           Zahlungsdaten löschen
         </button>

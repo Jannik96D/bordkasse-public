@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Euro, Users } from "lucide-react";
+import { Euro, Users, Plus } from "lucide-react";
 import { listDeletedTransactions, listTransactions } from "@/lib/queries/transactions";
 import { getPlan } from "@/lib/queries/prepayments";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
@@ -10,6 +10,7 @@ import { FabAddTransaction } from "@/components/bottom-nav";
 import { TransactionsList } from "./transactions-list";
 import { DeletedTransactions } from "./deleted-transactions";
 import { PendingTransactions } from "./pending-transactions";
+import { InlineIcon } from "@/components/inline-icon";
 
 export default async function TransactionsListPage({
   params,
@@ -81,7 +82,7 @@ export default async function TransactionsListPage({
           <Euro className="mx-auto mb-3 h-10 w-10 text-ink-soft" />
           <p className="font-medium">Noch keine Buchung</p>
           <p className="mt-1 text-sm text-ink-soft">
-            Tippe auf das ➕ unten rechts, um die erste Ausgabe zu erfassen.
+            Tippe auf das <InlineIcon icon={Plus} className="mr-0 text-primary" /><span className="sr-only">„Neue Buchung“</span> unten rechts, um die erste Ausgabe zu erfassen.
           </p>
         </div>
       ) : (

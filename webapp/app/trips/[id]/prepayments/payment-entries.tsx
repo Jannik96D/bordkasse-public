@@ -17,10 +17,11 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw, Trash2, Clock } from "lucide-react";
 import { useToast } from "@/components/toast-provider";
 import { formatEuro, round2 } from "@/lib/utils";
 import { formatDeDate } from "@/lib/prepayments/dates";
+import { InlineIcon } from "@/components/inline-icon";
 
 export interface PendingReport {
   transaction_id: string;
@@ -58,7 +59,7 @@ export function PendingResolveField({
   return (
     <div className="mt-4 rounded-md border border-gold/60 bg-gold-soft p-3 text-sm" role="note">
       <p>
-        <span aria-hidden="true">⏳ </span>
+        <InlineIcon icon={Clock} />
         {personName} hat {formatEuro(sum)} als gezahlt gemeldet ({when}) — wartet auf Bestätigung.
       </p>
       <label htmlFor={`${idPrefix}-resolve`} className="mt-2 flex min-h-[44px] cursor-pointer items-start gap-2">

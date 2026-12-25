@@ -2,6 +2,8 @@
 
 import { useState, useTransition, type ReactNode } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
+import { AlertTriangle, Check } from "lucide-react";
+import { InlineIcon } from "@/components/inline-icon";
 
 /**
  * Geteilte Basis für die beiden Settlement-Mail-Buttons (Abrechnung verschicken
@@ -58,7 +60,7 @@ export function SettlementMailButton({
   if (status.kind === "ok") {
     return (
       <p className={`mt-2 text-xs ${status.failed > 0 ? "text-danger" : "text-success"}`} role="status">
-        {status.failed > 0 ? "⚠" : "✓"} {okPrefix} — {status.sent} Mail{status.sent === 1 ? "" : "s"} raus
+        <InlineIcon icon={status.failed > 0 ? AlertTriangle : Check} />{okPrefix} — {status.sent} Mail{status.sent === 1 ? "" : "s"} raus
         {status.failed > 0 && `, ${status.failed} fehlgeschlagen`}
         {status.skipped > 0 && `, ${status.skipped} ohne Email-Adresse übersprungen`}.
       </p>

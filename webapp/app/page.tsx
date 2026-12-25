@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/utils";
 import { InstallHint } from "@/components/install-hint";
 import { createClient } from "@/lib/supabase/server";
 import { SignOutButton } from "@/app/profile/sign-out-button";
+import { DisclosureSummary } from "@/components/disclosure-summary";
 
 export default async function Home({
   searchParams,
@@ -179,10 +180,10 @@ export default async function Home({
 
       {myArchived.length > 0 && (
         <details className="mt-10 group">
-          <summary className="cursor-pointer text-sm font-medium text-ink-soft hover:text-ink">
+          <DisclosureSummary className="text-sm font-medium text-ink-soft hover:text-ink">
             <Archive className="inline h-4 w-4 mr-1" />
             Archiv ({myArchived.length})
-          </summary>
+          </DisclosureSummary>
           <ul className="mt-3 space-y-2 opacity-60">
             {myArchived.map((t) => <TripCard key={t.id} trip={t} canAct={admin || t.is_skipper} />)}
           </ul>
@@ -201,10 +202,10 @@ export default async function Home({
           )}
           {adminOnlyArchived.length > 0 && (
             <details className="mt-6 group">
-              <summary className="cursor-pointer text-sm font-medium text-ink-soft hover:text-ink">
+              <DisclosureSummary className="text-sm font-medium text-ink-soft hover:text-ink">
                 <Archive className="inline h-4 w-4 mr-1" />
                 Archivierte fremde Törns ({adminOnlyArchived.length})
-              </summary>
+              </DisclosureSummary>
               <ul className="mt-3 space-y-2 opacity-60">
                 {adminOnlyArchived.map((t) => <TripCard key={t.id} trip={t} canAct={admin} />)}
               </ul>
@@ -279,7 +280,7 @@ function TripCard({
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-semibold text-primary">{trip.name}</p>
               <span
-                className={`inline-block shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${status.className}`}
+                className={`inline-block shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide ${status.className}`}
               >
                 {status.label}
               </span>
@@ -300,11 +301,11 @@ function TripCard({
           <div className="text-right">
             <p className="text-sm text-ink-soft">{trip.member_count} {trip.trip_type === "other" ? "Personen" : "Crew"}</p>
             {trip.is_skipper ? (
-              <span className="mt-1 inline-block rounded-full bg-navy-light px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary">
+              <span className="mt-1 inline-block rounded-full bg-navy-light px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-primary">
                 Skipper
               </span>
             ) : !trip.is_member ? (
-              <span className="mt-1 inline-block rounded-full bg-paper-soft px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-soft">
+              <span className="mt-1 inline-block rounded-full bg-paper-soft px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-ink-soft">
                 fremd
               </span>
             ) : null}

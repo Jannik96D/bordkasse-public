@@ -17,6 +17,9 @@ import { Info } from "lucide-react";
  *     dass es mit 8px Rand komplett sichtbar bleibt (wichtig auf Mobile,
  *     wenn der Trigger nah am linken Rand sitzt).
  *
+ * Damit das Icon nicht allein in eine neue Zeile rutscht: letztes Wort und
+ * Tooltip zusammen in ein `whitespace-nowrap` setzen.
+ *
  * Wenn der Hinweis länger als 1–2 Sätze ist, gehört er nicht in einen
  * Tooltip — dann lieber `<details>` als Aufklapper benutzen.
  */
@@ -97,7 +100,7 @@ export function InfoTooltip({
           padding: 0,
           boxSizing: "border-box",
         }}
-        className="ml-1 inline-flex shrink-0 items-center justify-center rounded-full text-ink-soft hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+        className="relative ml-1 inline-flex shrink-0 items-center justify-center rounded-full after:absolute after:-inset-2.5 after:content-[''] text-ink-soft hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
       >
         <Info className="h-4 w-4" aria-hidden="true" />
       </button>
@@ -159,7 +162,7 @@ function TooltipBubble({
         transform: `translateX(calc(-50% + ${shiftX}px))`,
         maxWidth: "calc(100vw - 1rem)",
       }}
-      className={`absolute left-1/2 top-full z-30 mt-1 w-64 rounded-md border border-rule bg-paper px-3 py-2 text-xs font-normal leading-snug text-ink shadow-lg transition-opacity ${positioned ? "opacity-100" : "opacity-0"}`}
+      className={`absolute left-1/2 top-full z-30 mt-1 w-64 rounded-md border border-rule bg-paper px-3 py-2 whitespace-normal text-xs font-normal leading-snug text-ink shadow-lg transition-opacity ${positioned ? "opacity-100" : "opacity-0"}`}
     >
       {text}
     </span>

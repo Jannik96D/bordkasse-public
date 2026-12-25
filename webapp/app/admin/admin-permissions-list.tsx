@@ -45,14 +45,14 @@ export function AdminPermissionsList({ persons }: { persons: PersonRow[] }) {
   return (
     <ul className="mt-6 divide-y divide-rule rounded-md border border-rule">
       {rows.map((p) => (
-        <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
-          <div className="min-w-0">
+        <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 px-4 py-2 min-[360px]:flex-nowrap">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <p className="truncate font-medium text-ink">{p.displayName}</p>
-            <p className="truncate text-xs text-ink-soft">
+            <p className="text-xs text-ink-soft">
               {p.email ?? "keine E-Mail"} {!p.hasLogin && "· ohne Login"}
             </p>
           </div>
-          <label className="flex shrink-0 items-center gap-2 text-sm">
+          <label className="flex min-h-touch shrink-0 cursor-pointer items-center gap-2 text-sm">
             <span className="text-ink-soft">Darf Törns anlegen</span>
             <input
               type="checkbox"

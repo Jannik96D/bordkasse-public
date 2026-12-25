@@ -6,7 +6,7 @@ import { NETWORK_ERROR_MESSAGE } from "@/lib/prepayments/item-ui";
 import { movedNote, netPersonRates } from "@/lib/prepayments/net-rates";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { MessageCircle, RefreshCw, Sailboat, Wallet } from "lucide-react";
+import { MessageCircle, RefreshCw, Sailboat, Wallet, AlertTriangle, Check, Circle, Clock } from "lucide-react";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { Modal } from "@/components/modal";
 import { NotifyCrewButton } from "./notify-crew-button";
@@ -47,6 +47,8 @@ import type {
   PaymentEntry,
 } from "@/lib/queries/prepayments";
 import { PaymentEntryList, PendingResolveField, pendingSum } from "./payment-entries";
+import { InlineIcon } from "@/components/inline-icon";
+import { DisclosureSummary } from "@/components/disclosure-summary";
 
 interface Member {
   id: string;
@@ -756,7 +758,7 @@ function WhatsAppModal({ title, text, onClose }: { title: string; text: string; 
           readOnly
           value={text}
           rows={Math.min(20, Math.max(8, text.split("\n").length + 1))}
-          className="mt-3 w-full rounded-md border border-rule p-3 font-mono text-sm"
+          className="mt-3 w-full rounded-md border border-rule p-3 text-sm"
         />
         {copyFailed && (
           <p role="alert" className="mt-2 text-xs text-danger">
@@ -768,7 +770,7 @@ function WhatsAppModal({ title, text, onClose }: { title: string; text: string; 
             Schließen
           </button>
           <button onClick={copy} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-paper hover:bg-navy-dark">
-            {copied ? "✓ Kopiert" : "In Zwischenablage kopieren"}
+            {copied ? <><InlineIcon icon={Check} />Kopiert</> : "In Zwischenablage kopieren"}
           </button>
         </div>
     </Modal>
@@ -812,19 +814,14 @@ function ProviderTrancheDetails({
 
   return (
     <details className="group mt-2 [&_summary::-webkit-details-marker]:hidden">
-      <summary
-        className="inline-flex min-h-[44px] cursor-pointer items-center text-xs text-primary underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-        aria-label="Aufschlüsselung nach Raten — aufklappen"
-      >
-        Aufschlüsselung nach Raten
-      </summary>
+      <DisclosureSummary className="w-fit text-xs text-primary">Aufschlüsselung nach Raten</DisclosureSummary>
       <ul className="space-y-1.5 text-sm">
         {rows.map((r) => {
-          const dot = r.overdue ? "⏰" : r.soon ? "⚠" : r.remaining <= 0.01 ? "✓" : "○";
+          const RateIcon = r.overdue ? AlertTriangle : r.soon ? Clock : r.remaining <= 0.01 ? Check : Circle;
           const tone = r.overdue
             ? "text-danger"
             : r.soon
-              ? "text-amber-700"
+              ? "text-gold-dark"
               : r.remaining <= 0.01
                 ? "text-success"
                 : "text-ink-soft";
@@ -838,7 +835,7 @@ function ProviderTrancheDetails({
           return (
             <li key={r.tranche.id} className="flex flex-wrap items-center justify-between gap-2">
               <span className={`inline-flex items-center gap-2 ${tone}`}>
-                <span className="text-base leading-none" aria-hidden="true">{dot}</span>
+                <RateIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="font-medium text-ink">{r.tranche.label}</span>
                 <span>·</span>
                 <span>{dueText}</span>

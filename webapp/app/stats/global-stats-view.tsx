@@ -6,7 +6,7 @@ import { Anchor, BarChart3, CalendarDays, ChevronRight, Tag } from "lucide-react
 import { CategoryFilter } from "@/components/category-filter";
 import { CategoryIcon } from "@/components/category-icon";
 import { SummaryCard } from "@/components/summary-card";
-import { formatDate, formatEuro } from "@/lib/utils";
+import { formatDate, formatEuro, formatPercent } from "@/lib/utils";
 import { applyGlobalFilter, listCategories, resolveSelection } from "@/lib/calc/stats-filter";
 import type { GlobalStatsData } from "@/lib/queries/global-stats";
 
@@ -116,7 +116,7 @@ export function GlobalStatsView({
                     />
                     <span className="truncate">{c.name}</span>
                   </span>
-                  <span className="shrink-0 font-mono text-sm">
+                  <span className="shrink-0 text-sm tabular-nums">
                     {formatEuro(c.total)}
                   </span>
                 </div>
@@ -131,7 +131,7 @@ export function GlobalStatsView({
                     {c.count} Buchung{c.count === 1 ? "" : "en"}
                   </span>
                   <span>
-                    {pct.toFixed(1)} %
+                    {formatPercent(pct)}
                     {c.alcohol > 0 && <> · davon Alkohol {formatEuro(c.alcohol)}</>}
                   </span>
                 </div>
@@ -158,7 +158,7 @@ export function GlobalStatsView({
                   <span className="flex min-w-0 items-center gap-1.5 truncate font-medium">
                     <span className="truncate">{t.name}</span>
                     {t.purged && (
-                      <span className="shrink-0 rounded bg-paper-soft px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-soft">
+                      <span className="shrink-0 rounded bg-paper-soft px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-ink-soft">
                         anonymisiert
                       </span>
                     )}
@@ -167,7 +167,7 @@ export function GlobalStatsView({
                       aria-hidden
                     />
                   </span>
-                  <span className="shrink-0 font-mono text-sm">
+                  <span className="shrink-0 text-sm tabular-nums">
                     {formatEuro(t.total)}
                   </span>
                 </div>
@@ -206,7 +206,7 @@ export function GlobalStatsView({
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-medium">{y.year}</span>
-                  <span className="shrink-0 font-mono text-sm">
+                  <span className="shrink-0 text-sm tabular-nums">
                     {formatEuro(y.total)}
                   </span>
                 </div>

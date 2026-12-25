@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ChevronLeft, Pencil } from "lucide-react";
+import { ChevronLeft, Pencil, Wine } from "lucide-react";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { getTransactionDetail } from "@/lib/queries/transactions";
@@ -9,6 +9,7 @@ import { tripVocab, type TripVocab } from "@/lib/trip-vocab";
 import { CategoryIcon } from "@/components/category-icon";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { formatDate, formatEuro } from "@/lib/utils";
+import { InlineIcon } from "@/components/inline-icon";
 
 type SplitKey = "equal" | "on_board" | "time_proportional" | "individual" | "per_person";
 
@@ -68,7 +69,7 @@ export default async function TransactionDetailPage({
         <div className="mx-auto flex max-w-md items-center gap-2 px-4 py-3">
           <Link
             href={`/trips/${tripId}/transactions`}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
+            className="-ml-3 flex h-touch w-touch shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-paper-soft hover:text-primary"
             aria-label="Zurück zur Liste"
           >
             <ChevronLeft className="h-5 w-5" />
@@ -107,7 +108,7 @@ export default async function TransactionDetailPage({
             )}
             {detail.alcohol_amount > 0 && (
               <p className="mt-0.5 text-xs text-ink-soft">
-                davon 🍷 {formatEuro(detail.alcohol_amount)} Alkohol
+                davon <InlineIcon icon={Wine} />{formatEuro(detail.alcohol_amount)} Alkohol
               </p>
             )}
           </Field>
@@ -186,17 +187,17 @@ export default async function TransactionDetailPage({
                     <span className={hasShare ? "" : "text-ink-soft"}>
                       {s.display_name}
                       {isPaidBy && (
-                        <span className="ml-2 rounded-full bg-navy-light/40 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary">
+                        <span className="ml-2 rounded-full bg-navy-light/40 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-primary">
                           hat bezahlt
                         </span>
                       )}
                       {s.is_alcoholic && detail.alcohol_amount > 0 && (
                         <span
-                          className="ml-1 text-xs"
-                          title="Trinkt mit — bekommt Alkoholanteil"
-                          aria-label="trinkt Alkohol mit"
+                          className="ml-1"
+                          title="Zahlt den Alkoholanteil mit"
                         >
-                          🍷
+                          <InlineIcon icon={Wine} className="text-ink-soft" />
+                          <span className="sr-only">trinkt Alkohol mit</span>
                         </span>
                       )}
                     </span>

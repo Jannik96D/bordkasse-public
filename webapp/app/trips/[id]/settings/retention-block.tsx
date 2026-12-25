@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Eraser } from "lucide-react";
+import { Eraser, Check } from "lucide-react";
 import { purgeTripNow } from "@/lib/actions/trips";
 import { useConfirm } from "@/components/confirm-dialog";
 import { useTripVocab } from "@/components/trip-vocab-provider";
+import { InlineIcon } from "@/components/inline-icon";
 
 /**
  * Manueller DSGVO-Purge-Button für Skipper/Admin. Versucht zuerst ohne
@@ -67,7 +68,7 @@ export function RetentionBlock({ tripId, canForce }: { tripId: string; canForce:
       <section className="space-y-2 border-t border-rule pt-6">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-soft">DSGVO-Löschung</h2>
         <p className="rounded-md border border-success/30 bg-success/5 px-3 py-2 text-sm text-success">
-          ✓ {state.message}
+          <InlineIcon icon={Check} />{state.message}
         </p>
       </section>
     );

@@ -196,8 +196,8 @@ BEGIN
   -- ── Gutschrift ───────────────────────────────────────────────────────
   -- Anna hat 200€ Yachtvorauszahlung an die Crew geleistet
   tx := gen_random_uuid();
-  INSERT INTO transactions (id, trip_id, type, date, description, amount, credit_from, credit_to, created_by)
-    VALUES (tx, trip_ostsee, 'credit', today - 3, 'Yachtvorauszahlung', 200.00, p_anna, NULL, p_anna);
+  INSERT INTO transactions (id, trip_id, type, date, description, amount, credit_from, credit_to, created_by, credit_to_all)
+    VALUES (tx, trip_ostsee, 'credit', today - 3, 'Yachtvorauszahlung', 200.00, p_anna, NULL, p_anna, TRUE);
 END $$;
 
 -- ═══════════════════════════════════════════════════════════════════════
@@ -297,8 +297,8 @@ BEGIN
   -- ── Gutschrift ───────────────────────────────────────────────────────
   -- Anna hat 250€ Yachtvorauszahlung an die Crew geleistet
   tx := gen_random_uuid();
-  INSERT INTO transactions (id, trip_id, type, date, description, amount, credit_from, credit_to, created_by)
-    VALUES (tx, trip_kroatien, 'credit', k_beg, 'Yachtvorauszahlung', 250.00, p_anna, NULL, p_anna);
+  INSERT INTO transactions (id, trip_id, type, date, description, amount, credit_from, credit_to, created_by, credit_to_all)
+    VALUES (tx, trip_kroatien, 'credit', k_beg, 'Yachtvorauszahlung', 250.00, p_anna, NULL, p_anna, TRUE);
 
   -- ── Abrechnung beglichen ─────────────────────────────────────────────
   -- Alle vereinfachten Schulden als bezahlt markieren (exakte Beträge

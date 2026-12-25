@@ -67,7 +67,7 @@ export function CategorySection({
             : iconForCategoryName(c.name);
           return (
             <li key={c.id} className="rounded-md border border-rule bg-paper">
-              <div className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="flex items-center justify-between gap-1 px-3 py-1">
                 {canEdit ? (
                   <button
                     type="button"
@@ -95,7 +95,7 @@ export function CategorySection({
                 {canEdit && (
                   <button
                     onClick={() => handleRemove(c)}
-                    className="text-ink-soft hover:text-danger"
+                    className="-mr-3 inline-flex min-w-touch items-center justify-center text-ink-soft hover:text-danger"
                     aria-label={`Kategorie ${c.name} löschen`}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -134,7 +134,7 @@ export function CategorySection({
               required
               maxLength={40}
               placeholder="Neue Kategorie …"
-              className="flex-1 rounded-md border border-rule bg-paper px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              className="min-w-0 flex-1 rounded-md border border-rule bg-paper px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             <button
               type="submit"

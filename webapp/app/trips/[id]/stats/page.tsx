@@ -21,7 +21,7 @@ export default async function StatsPage({
   if (data.rows.length === 0) {
     return (
       <main className="mx-auto w-full max-w-2xl px-4 py-8">
-        <h1 className="text-2xl font-bold text-primary">Statistik</h1>
+        <h1 className="text-lg font-bold text-primary">Statistik</h1>
         <div className="mt-6 rounded-lg border border-rule bg-paper-soft p-8 text-center">
           <BarChart3 className="mx-auto mb-3 h-10 w-10 text-ink-soft" />
           <p className="font-medium">Noch keine Ausgaben</p>
@@ -36,7 +36,7 @@ export default async function StatsPage({
 
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-8">
-      <h1 className="text-2xl font-bold text-primary">Statistik</h1>
+      <h1 className="text-lg font-bold text-primary">Statistik</h1>
       <p className="mt-1 text-sm text-ink-soft">Liveauswertung der Ausgaben.</p>
 
       <StatsView tripId={id} data={data} memberCount={memberCount} />

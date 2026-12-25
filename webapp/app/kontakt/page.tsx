@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/back-link";
 
 export const metadata = {
   title: "Kontakt · Bordkasse",
@@ -21,9 +22,7 @@ export default function KontaktPage() {
   return (
     <main className="mx-auto w-full max-w-2xl px-6 py-10">
       <div className="mb-6">
-        <Link href="/" className="text-sm text-ink-soft hover:text-primary">
-          ← Übersicht
-        </Link>
+        <BackLink />
       </div>
 
       <h1 className="text-2xl font-bold text-primary">Kontakt</h1>

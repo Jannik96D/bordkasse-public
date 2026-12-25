@@ -2,11 +2,11 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, UserPlus } from "lucide-react";
+import { Plus, Trash2, UserPlus, AlertTriangle, ChevronRight } from "lucide-react";
 import { savePrepaymentPlan, saveTranches } from "@/lib/actions/prepayments";
 import { inviteMember } from "@/lib/actions/trip-members";
 import { defaultWhatsappTemplate } from "@/lib/prepayments/whatsapp";
-import { formatEuro, formatAmount, parseAmountDe, todayIso } from "@/lib/utils";
+import { formatEuro, formatAmount, parseAmountDe, todayIso, formatPercent } from "@/lib/utils";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { tripVocab, type TripType, type TripVocab } from "@/lib/trip-vocab";
 import type {
@@ -16,6 +16,8 @@ import type {
   Obligation,
 } from "@/lib/queries/prepayments";
 import type { PrepaymentSplitMethod } from "@/lib/validation/prepayment-schema";
+import { InlineIcon } from "@/components/inline-icon";
+import { DisclosureSummary } from "@/components/disclosure-summary";
 
 interface MemberLite { id: string; display_name: string }
 
@@ -183,7 +185,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
     if (finishingRef.current) return;
     setError(null);
     if (!percentValid) {
-      setError(`Summe aller Tranchenprozente muss 100 % ergeben (aktuell: ${percentSum.toFixed(1)} %).`);
+      setError(`Summe aller Tranchenprozente muss 100 % ergeben (aktuell: ${formatPercent(percentSum)}).`);
       return;
     }
     const payload = {
@@ -263,7 +265,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
     <div className="space-y-4">
       <ol className="flex items-center gap-3 text-sm">
         <li className={step === 1 ? "font-semibold text-primary" : "text-ink-soft"}>1. Aufteilung</li>
-        <li className="text-ink-soft">→</li>
+        <li aria-hidden="true"><ChevronRight className="h-4 w-4 text-ink-soft" /></li>
         <li className={step === 2 ? "font-semibold text-primary" : "text-ink-soft"}>2. Tranchen</li>
       </ol>
 
@@ -319,8 +321,8 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
             <div className="space-y-3">
               <p className="text-sm font-medium text-primary">{vocab.cabinPlural}typen</p>
               {cabinDrafts.map((c, idx) => (
-                <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-                  <label className="col-span-5 text-sm">
+                <div key={idx} className="grid grid-cols-[minmax(0,1fr)_5rem_auto] items-end gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_5rem_auto]">
+                  <label className="col-span-3 text-sm sm:col-span-1">
                     <span className="text-xs text-ink-soft">{vocab.cabinPlural}typ</span>
                     <input
                       value={c.label}
@@ -328,7 +330,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
                       className="mt-1 w-full rounded-md border border-rule px-2 py-1.5"
                     />
                   </label>
-                  <label className="col-span-4 text-sm">
+                  <label className="text-sm">
                     <span className="text-xs text-ink-soft">€ pro Person</span>
                     <input
                       inputMode="decimal"
@@ -337,7 +339,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
                       className="mt-1 w-full rounded-md border border-rule px-2 py-1.5"
                     />
                   </label>
-                  <label className="col-span-2 text-sm">
+                  <label className="text-sm">
                     <span className="text-xs text-ink-soft">Plätze</span>
                     <input
                       type="number"
@@ -349,8 +351,9 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
                   </label>
                   <button
                     onClick={() => setCabinDrafts(cabinDrafts.filter((_, i) => i !== idx))}
-                    className="col-span-1 inline-flex h-9 min-h-touch min-w-touch items-center justify-center justify-self-end rounded-md border border-rule text-ink-soft hover:text-danger sm:justify-self-auto"
+                    className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md border border-rule text-ink-soft hover:text-danger"
                     title="Entfernen"
+                    aria-label="Entfernen"
                     type="button"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -365,7 +368,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
                 <Plus className="h-4 w-4" /> {vocab.cabin} hinzufügen
               </button>
 
-              <p className="text-sm font-medium text-primary">Zuordnung {vocab.crew} → {vocab.cabin}</p>
+              <p className="text-sm font-medium text-primary">{vocab.cabin} je Person</p>
               <CrewQuickAdd tripId={tripId} memberCount={members.length} vocab={vocab} />
               <ul className="space-y-2">
                 {members.map((m) => (
@@ -374,7 +377,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
                     <select
                       value={memberCabin[m.id] ?? ""}
                       onChange={(e) => setMemberCabin({ ...memberCabin, [m.id]: e.target.value })}
-                      className="rounded-md border border-rule px-2 py-1"
+                      className="min-w-0 rounded-md border border-rule px-2 py-1"
                     >
                       <option value="">— keine —</option>
                       {cabinDrafts.map((c, i) => (
@@ -506,12 +509,12 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
           </p>
 
           <details className="text-sm">
-            <summary className="cursor-pointer text-ink-soft">WhatsApp-Vorlage</summary>
+            <DisclosureSummary className="text-ink-soft">WhatsApp-Vorlage</DisclosureSummary>
             <textarea
               value={whatsappTemplate}
               onChange={(e) => setWhatsappTemplate(e.target.value)}
               rows={10}
-              className="mt-2 w-full rounded-md border border-rule p-3 font-mono text-xs"
+              className="mt-2 w-full rounded-md border border-rule p-3 text-sm"
             />
             <p className="mt-1 text-xs text-ink-soft">
               Platzhalter: {`{{name}}, {{tranche_label}}, {{trip_name}}, {{amount}}, {{due_date}}, {{wero_link_or_id}}`}
@@ -558,14 +561,14 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
             Definiere, wann welcher Anteil fällig ist. Summe muss 100 % ergeben.
           </p>
           {trancheDrafts.map((t, idx) => (
-            <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-              <div className="text-sm sm:col-span-4">
+            <div key={idx} className="grid grid-cols-[minmax(0,1fr)_5rem_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem_auto]">
+              <div className="col-span-3 text-sm sm:col-span-1">
                 <span className="text-xs text-ink-soft">Bezeichnung</span>
                 <p className="mt-1 truncate py-1.5 font-medium text-primary">
                   {trancheLabel(idx, trancheDrafts.length)}
                 </p>
               </div>
-              <label className="text-sm sm:col-span-4">
+              <label className="text-sm">
                 <span className="text-xs text-ink-soft">Fällig am</span>
                 <input
                   type="date"
@@ -574,7 +577,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
                   className="mt-1 w-full rounded-md border border-rule px-2 py-1.5"
                 />
               </label>
-              <label className="text-sm sm:col-span-3">
+              <label className="text-sm">
                 <span className="text-xs text-ink-soft">Anteil %</span>
                 <input
                   inputMode="decimal"
@@ -585,8 +588,9 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
               </label>
               <button
                 onClick={() => setTrancheDrafts(trancheDrafts.filter((_, i) => i !== idx))}
-                className="col-span-1 inline-flex h-9 min-h-touch min-w-touch items-center justify-center justify-self-end rounded-md border border-rule text-ink-soft hover:text-danger sm:justify-self-auto"
+                className="inline-flex min-h-touch min-w-touch items-center justify-center rounded-md border border-rule text-ink-soft hover:text-danger"
                 title="Entfernen"
+                    aria-label="Entfernen"
                 type="button"
               >
                 <Trash2 className="h-4 w-4" />
@@ -602,7 +606,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
           </button>
 
           <p className={`text-sm ${Math.abs(percentSum - 100) > 0.01 ? "text-danger" : "text-ink-soft"}`}>
-            Summe: <strong>{percentSum.toFixed(1)} %</strong> (muss 100 % ergeben)
+            Summe: <strong>{formatPercent(percentSum)}</strong> (muss 100 % ergeben)
           </p>
 
           {/* Benachrichtigung (PR6): der Server verschickt die Mail beim ersten
@@ -681,14 +685,14 @@ function CrewQuickAdd({ tripId, memberCount, vocab }: { tripId: string; memberCo
   }
 
   return (
-    <details className="rounded-md border border-dashed border-primary/30 bg-navy-light/20 p-3 text-sm">
+    <details className="rounded-md border border-dashed border-primary/30 bg-navy-light/20 text-sm">
 
-      <summary className="cursor-pointer text-primary">
+      <DisclosureSummary className="px-3 text-primary">
         <UserPlus className="mr-1 inline h-4 w-4" />
         {vocab.addMember}
         <span className="ml-2 text-xs font-normal text-ink-soft">(aktuell {memberCount})</span>
-      </summary>
-      <div className="mt-3 space-y-2">
+      </DisclosureSummary>
+      <div className="space-y-2 px-3 pb-3 pt-1">
         <label className="block">
           <span className="text-xs text-ink-soft">Name</span>
           <input
@@ -712,7 +716,7 @@ function CrewQuickAdd({ tripId, memberCount, vocab }: { tripId: string; memberCo
         {success && <p role="status" className="text-xs text-success">{success}</p>}
         {warning && (
           <p role="status" className="rounded-md border border-gold/30 bg-gold-soft px-2 py-1 text-xs text-ink">
-            ⚠ {warning}
+            <InlineIcon icon={AlertTriangle} />{warning}
           </p>
         )}
         <button

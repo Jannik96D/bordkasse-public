@@ -13,6 +13,7 @@ import { safeMathEval } from "@/lib/utils/math-eval";
 import { parseAmountDe } from "@/lib/utils";
 import { PAYMENT_STATUS } from "@/lib/prepayments/payment-words";
 import type { ItemCellStatus, ItemSplitType } from "@/lib/calc/prepayment-item-shares";
+import { Check, Circle, Clock, Contrast, Plus, type LucideIcon } from "lucide-react";
 
 /** Struktureller Ausschnitt von `PrepaymentItemView` (kein Server-Import im Client). */
 export interface ItemLike {
@@ -37,8 +38,8 @@ export interface ItemLike {
 // ────────────────────────────────────────────────────────────────────────
 
 export interface StatusMeta {
-  /** Symbol (aria-hidden anzeigen, der Text trägt die Aussage). */
-  glyph: string;
+  /** Strich-Icon wie im Rest der App (rein dekorativ, der Text trägt die Aussage). */
+  Icon: LucideIcon;
   label: string;
   /** Tailwind-Klassen für das Symbol-Kästchen. */
   box: string;
@@ -47,16 +48,16 @@ export interface StatusMeta {
 }
 
 export const ITEM_STATUS_META: Record<ItemCellStatus, StatusMeta> = {
-  open: { glyph: "○", label: "offen", box: "border-rule bg-paper text-ink-soft", text: "text-ink-soft" },
+  open: { Icon: Circle, label: "offen", box: "border-rule bg-paper text-ink-soft", text: "text-ink-soft" },
   pending: {
-    glyph: "⏳",
+    Icon: Clock,
     label: PAYMENT_STATUS.pending,
-    box: "border-amber-400 bg-amber-50 text-base",
-    text: "text-amber-700",
+    box: "border-gold bg-gold-soft text-gold-dark",
+    text: "text-gold-dark",
   },
-  underpaid: { glyph: "◐", label: "teilweise bezahlt", box: "border-primary bg-paper text-primary", text: "text-primary" },
-  paid: { glyph: "✓", label: "bezahlt", box: "border-success bg-success text-paper", text: "text-success" },
-  overpaid: { glyph: "+", label: "überzahlt", box: "border-danger bg-danger/10 text-danger", text: "text-danger" },
+  underpaid: { Icon: Contrast, label: "teilweise bezahlt", box: "border-primary bg-paper text-primary", text: "text-primary" },
+  paid: { Icon: Check, label: "bezahlt", box: "border-success bg-success text-paper", text: "text-success" },
+  overpaid: { Icon: Plus, label: "überzahlt", box: "border-danger bg-danger/10 text-danger", text: "text-danger" },
 };
 
 /** Voller Kontext für Screenreader (Muster der Tranchen-Zellen). */

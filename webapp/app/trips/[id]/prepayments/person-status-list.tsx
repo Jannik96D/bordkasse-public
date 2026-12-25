@@ -17,21 +17,16 @@ import { formatEuro } from "@/lib/utils";
 import { ITEM_STATUS_META } from "@/lib/prepayments/item-ui";
 import { isExpandable, type PersonRow, type RateRow } from "@/lib/prepayments/person-rows";
 import type { ItemCellStatus } from "@/lib/calc/prepayment-item-shares";
+import { StatusMark } from "@/components/status-mark";
 
 /** Status als Symbol UND Text (nie nur Farbe). `overdue` färbt offene/teilbezahlte Beträge rot. */
 export function StatusBadge({ status, overdue = false }: { status: ItemCellStatus; overdue?: boolean }) {
   const m = ITEM_STATUS_META[status];
   const late = overdue && (status === "open" || status === "underpaid");
   const label = late ? (status === "open" ? "überfällig" : `${m.label}, überfällig`) : m.label;
-  const box = late ? m.box.replace(/border-(rule|primary)/, "border-danger") : m.box;
   return (
     <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${late ? "text-danger" : m.text}`}>
-      <span
-        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border-2 text-sm font-bold leading-none ${box}`}
-        aria-hidden="true"
-      >
-        {m.glyph}
-      </span>
+      <StatusMark status={status} className={late ? "border-danger text-danger" : undefined} />
       {label}
     </span>
   );
@@ -98,27 +93,27 @@ export function PersonStatusList({
         const isOpen = hasRates && (alwaysExpanded || expanded.has(row.key));
         const panelId = `${baseId}-${row.key}`;
         const nameNode = (
-          <>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="min-w-0 break-words font-medium">{row.name}</span>
             {row.badge && (
-              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary">
+              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-primary">
                 {row.badge}
               </span>
             )}
-          </>
+          </span>
         );
         return (
           <li key={row.key}>
-            {/* Zeile 1: Name · Betrag; Zeile 2: Status · Aktionen — bleibt auf 375 px lesbar */}
-            <div className="px-3 py-2 sm:flex sm:items-center sm:gap-3">
-              <div className="flex items-start justify-between gap-3 sm:contents">
+            {/* Zeile 1: Name · Betrag; Zeile 2: Status · Aktionen */}
+            <div className="px-3 py-2">
+              <div className="flex flex-wrap items-start justify-between gap-x-3">
                 {expandable ? (
                   <button
                     type="button"
                     onClick={() => toggle(row.key)}
                     aria-expanded={isOpen}
                     aria-controls={isOpen ? panelId : undefined}
-                    className="-my-1 flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 text-left sm:order-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                    className="-my-1 flex min-h-[44px] min-w-[7.5rem] flex-1 items-center gap-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                   >
                     {isOpen ? (
                       <ChevronDown className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -129,15 +124,15 @@ export function PersonStatusList({
                     <span className="sr-only">{isOpen ? " — Raten ausblenden" : " — Raten anzeigen"}</span>
                   </button>
                 ) : (
-                  <span className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 py-1 sm:order-1">{nameNode}</span>
+                  <span className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 py-1">{nameNode}</span>
                 )}
-                <span className="flex min-h-[44px] items-center sm:order-3">
+                <span className="ml-auto flex min-h-[44px] items-center">
                   <Amounts paid={row.paid} soll={row.soll} />
                 </span>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1 sm:contents">
-                <span className="sm:order-2 sm:w-60 sm:shrink-0"><StatusBadge status={row.status} overdue={row.overdue} /></span>
-                <div className="flex flex-wrap items-center gap-2 sm:order-4 sm:justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1">
+                <span><StatusBadge status={row.status} overdue={row.overdue} /></span>
+                <div className="flex flex-wrap items-center gap-2">
                   {onAct && row.actionable && !isOpen && (
                     <button
                       type="button"
@@ -202,19 +197,19 @@ function RateLine({
   onAct?: () => void;
 }) {
   return (
-    <li className="py-2 pl-9 pr-3 sm:flex sm:items-center sm:gap-3">
-      <div className="flex items-start justify-between gap-3 sm:contents">
-        <span className="min-w-0 flex-1 sm:order-1">
+    <li className="py-2 pl-9 pr-3">
+      <div className="flex items-start justify-between gap-3">
+        <span className="min-w-0 flex-1">
           <span className="block break-words font-medium">{rate.label}</span>
           <span className="block text-xs text-ink-soft">{rate.detail}</span>
         </span>
-        <span className="sm:order-3">
+        <span>
           <Amounts paid={rate.paid} soll={rate.soll} />
         </span>
       </div>
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:contents">
-        <span className="sm:order-2 sm:w-60 sm:shrink-0"><StatusBadge status={rate.status} overdue={rate.overdue} /></span>
-        <span className="sm:order-4 sm:flex sm:justify-end">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <span><StatusBadge status={rate.status} overdue={rate.overdue} /></span>
+        <span className="flex flex-wrap gap-2">
           {onAct && rate.actionable && (
             <button
               type="button"

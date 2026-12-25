@@ -24,7 +24,7 @@
  */
 
 import { useState } from "react";
-import { Plus, Info } from "lucide-react";
+import { Plus, Info, Clock } from "lucide-react";
 import { CategoryIcon } from "@/components/category-icon";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { useTripVocab } from "@/components/trip-vocab-provider";
@@ -59,6 +59,7 @@ import {
   PaymentProgress,
   ProviderOpenBlock,
 } from "./payment-card-parts";
+import { InlineIcon } from "@/components/inline-icon";
 
 interface Member {
   id: string;
@@ -464,18 +465,21 @@ function ItemSelfCard({
         </div>
       </div>
       <p className="mt-1 text-xs text-ink-soft">
-        Einzahlung an <strong className="text-ink">{payeeName}</strong> (streckt vor)
-        {showDue && <> · bitte zahlen bis {formatDeDate(toCrewDueDate(item.due_date!))}</>}
-        {canReport && (
-          <InfoTooltip
-            label="Erinnerung per Mail"
-            text={
-              item.due_date
-                ? "Ist dein Anteil 3 Tage vor dieser Frist noch offen, bekommst du eine Erinnerung per Mail."
-                : "Hier ist keine Fälligkeit hinterlegt, daher gibt es keine automatische Erinnerung."
-            }
-          />
-        )}
+        Einzahlung an <strong className="text-ink">{payeeName}</strong> (streckt vor){showDue && " · bitte zahlen "}
+        {/* Datum und Tooltip bleiben zusammen, sonst steht das Icon allein in der nächsten Zeile. */}
+        <span className="whitespace-nowrap">
+          {showDue && <>bis {formatDeDate(toCrewDueDate(item.due_date!))}</>}
+          {canReport && (
+            <InfoTooltip
+              label="Erinnerung per Mail"
+              text={
+                item.due_date
+                  ? "Ist dein Anteil 3 Tage vor dieser Frist noch offen, bekommst du eine Erinnerung per Mail."
+                  : "Hier ist keine Fälligkeit hinterlegt, daher gibt es keine automatische Erinnerung."
+              }
+            />
+          )}
+        </span>
       </p>
       <div className="mt-3">
         <PersonStatusList
@@ -488,7 +492,7 @@ function ItemSelfCard({
       </div>
       {mine.pending > 0.005 && (
         <p role="status" className="mt-2 rounded-md bg-paper-soft px-3 py-2 text-xs text-ink-soft">
-          <span aria-hidden="true">⏳</span> Du hast <strong>{formatEuro(mine.pending)}</strong> gemeldet — wartet auf Bestätigung durch {payeeName}.
+          <InlineIcon icon={Clock} />Du hast <strong>{formatEuro(mine.pending)}</strong> gemeldet — wartet auf Bestätigung durch {payeeName}.
         </p>
       )}
       {mine.status === "overpaid" && (

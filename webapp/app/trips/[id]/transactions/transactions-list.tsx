@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Anchor, Info, Pencil, Search, X } from "lucide-react";
+import { Anchor, Info, Pencil, Search, X, Wine } from "lucide-react";
 import type { TransactionListRow } from "@/lib/queries/transactions";
 import { CategoryIcon } from "@/components/category-icon";
 import { useTripVocab } from "@/components/trip-vocab-provider";
 import { formatDate, formatEuro, formatAmount } from "@/lib/utils";
 import { DeleteButton } from "./delete-button";
+import { InlineIcon } from "@/components/inline-icon";
 
 export function TransactionsList({
   tripId,
@@ -125,9 +126,9 @@ export function TransactionsList({
                       className="flex min-w-0 flex-1 items-start justify-between gap-3 p-3 transition-colors hover:bg-paper-soft"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="break-words font-medium">
+                        <p className="hyphens-auto break-words font-medium">
                           {t.type === "credit" && (
-                            <span className="mr-2 rounded-full bg-navy-light px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                            <span className="mb-1 block w-fit rounded-full bg-navy-light px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
                               Gutschrift
                             </span>
                           )}
@@ -136,7 +137,7 @@ export function TransactionsList({
                         {t.tranche_label && (
                           <p className="mt-1">
                             <span
-                              className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
+                              className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
                               aria-label={`Anzahlungspool, Tranche ${t.tranche_label} — nicht in der laufenden ${vocab.kitty}`}
                             >
                               <Anchor className="h-3 w-3" aria-hidden="true" />
@@ -150,7 +151,16 @@ export function TransactionsList({
                               <span className="font-medium text-ink">{t.paid_by_name ?? "?"}</span>
                               {" · "}
                               {t.split_type ? SPLIT_LABEL[t.split_type] : "?"}
-                              {t.alcohol_amount > 0 && ` · 🍷 ${formatEuro(t.alcohol_amount)}`}
+                              {t.alcohol_amount > 0 && (
+                                <>
+                                  {" · "}
+                                  <span className="whitespace-nowrap">
+                                    <InlineIcon icon={Wine} />
+                                    <span className="sr-only">Alkohol </span>
+                                    {formatEuro(t.alcohol_amount)}
+                                  </span>
+                                </>
+                              )}
                               {t.category_name && (
                                 <>
                                   {" · "}
@@ -183,18 +193,18 @@ export function TransactionsList({
                           {formatEuro(total)}
                         </p>
                         {t.original_currency && t.original_amount != null && (
-                          <p className="text-[10px] text-ink-soft tabular-nums" title="Originalbetrag in Fremdwährung">
+                          <p className="text-[11px] text-ink-soft tabular-nums" title="Originalbetrag in Fremdwährung">
                             {formatAmount(t.original_amount)} {t.original_currency}
                           </p>
                         )}
                         {t.tip_amount > 0 && (
-                          <p className="text-[10px] text-ink-soft">
+                          <p className="text-[11px] text-ink-soft">
                             inkl. {formatEuro(t.tip_amount)} Trinkgeld
                           </p>
                         )}
                       </div>
                     </Link>
-                    <div className="flex shrink-0 items-center gap-1 border-l border-rule px-2">
+                    <div className="flex shrink-0 items-center gap-1 border-l border-rule px-2 max-[359px]:flex-col max-[359px]:justify-center max-[359px]:px-0">
                       {canEditRow(t) ? (
                         <>
                           <Link
