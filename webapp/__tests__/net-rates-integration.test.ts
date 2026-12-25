@@ -54,7 +54,7 @@ const tranche = (id: string, percent: number, due: string, i: number) => ({
   id, trip_id: TRIP, percent, due_date: due, label: i ? "Endzahlung" : "1. Anzahlung", sort_order: i, wero_request_link: null,
 });
 const tranches = () => [tranche(R1, 30, inDays(2), 0), tranche(R2, 70, inDays(5), 1)];
-const plan = { trip_id: TRIP, split_method: "gleichmaessig", total_amount: 3000, advancer_person_id: JAN, wero_id: null, whatsapp_template: null };
+const plan = { trip_id: TRIP, split_method: "gleichmaessig", total_amount: 3000, advancer_person_id: JAN, whatsapp_template: null };
 const obligation = { trip_id: TRIP, person_id: ANNA, cabin_type_id: null, total_amount: 500 };
 
 function fake(extra: Record<string, Row[]> = {}) {

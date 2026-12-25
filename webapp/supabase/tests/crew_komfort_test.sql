@@ -1,7 +1,7 @@
 -- 0069: Zahlungsdaten sind nur für die Service-Role lesbar, nie Klartext, und
 -- verschwinden mit Konto, Mitgliedschaft und Törn; deleted_pool kennt drei Töpfe.
 BEGIN;
-SELECT plan(12);
+SELECT plan(13);
 
 INSERT INTO persons(id, display_name)
   SELECT ('69690000-0000-4000-8000-00000000000' || n)::uuid, 'P' || n FROM generate_series(1, 3) n;
@@ -28,6 +28,7 @@ SELECT ok(NOT has_table_privilege('authenticated', 'trip_payment_details', 'SELE
 SELECT ok(has_table_privilege('service_role', 'trip_payment_details', 'SELECT'), 'service_role liest');
 SELECT is((SELECT relrowsecurity FROM pg_class WHERE oid = 'trip_payment_details'::regclass), TRUE, 'RLS aktiv');
 SELECT is((SELECT count(*) FROM pg_publication_tables WHERE tablename = 'trip_payment_details'), 0::bigint, 'nicht in Realtime');
+SELECT throws_ok($$UPDATE trip_payment_details SET purpose = 'x'$$, '23514', NULL, 'nur die zwei bekannten Zwecke');
 SELECT throws_ok($$UPDATE trip_payment_details SET sealed = 'DE89370400440532013000'$$, '23514', NULL, 'Klartext wird abgelehnt');
 
 SELECT is(admin_delete_person_data('69690000-0000-4000-8000-000000000001'), 'ok', 'Konto gelöscht');

@@ -6,16 +6,14 @@ import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { formatEuro, nowMs } from "@/lib/utils";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { planWeroOf } from "@/lib/payments/details";
 import { paidRecently, releaseState } from "@/lib/payments/release";
 import { paymentDetailsEnabled } from "@/lib/payments/seal";
-import { getPlan } from "@/lib/queries/prepayments";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
+import { PaymentInfo } from "@/components/payment-info";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { DebtCheckbox } from "./debt-checkbox";
-import { PaymentInfo } from "./payment-info";
 import { PaymentRelease } from "./payment-release";
 
 export default async function DebtsPage({
@@ -70,11 +68,6 @@ export default async function DebtsPage({
         .filter((d) => d.to_person_id === person.id)
         .map((d) => ({ id: d.from_person_id, name: d.from_name, amount: d.amount, hasLogin: hasLogin.has(d.from_person_id) }))
     : [];
-  // Wer die Anzahlung vorstreckt, hat den eigenen Wero-Kontakt oft schon im
-  // Anzahlungsplan stehen: vorausfüllen statt noch einmal tippen lassen. Nur für
-  // die Person selbst, nie für andere Skipper.
-  const plan = release && !release.myPayerIds && myPayers.length > 0 ? await getPlan(id) : null;
-  const knownWero = planWeroOf(plan, trip?.skipper_id, person?.id);
   const now = nowMs();
   const showsPayment = (from: string, to: string) => from === person?.id && !!release?.releasedToMe.has(to);
 
@@ -119,7 +112,7 @@ export default async function DebtsPage({
       </header>
 
       {release && (paymentDetailsEnabled() || release.myPayerIds) && (
-        <PaymentRelease tripId={id} payers={myPayers} releasedTo={release.myPayerIds} knownWero={knownWero} changed={!!trip?.changes_pending_since} />
+        <PaymentRelease tripId={id} payers={myPayers} releasedTo={release.myPayerIds} changed={!!trip?.changes_pending_since} />
       )}
 
       <ul className="space-y-2" aria-label="Offene Überweisungen">
@@ -149,7 +142,7 @@ export default async function DebtsPage({
             <span className="font-semibold tabular-nums text-primary">{formatEuro(d.amount)}</span>
             </div>
             {showsPayment(d.from_person_id, d.to_person_id) && (
-              <PaymentInfo tripId={id} toPersonId={d.to_person_id} toName={d.to_name} />
+              <PaymentInfo tripId={id} from={{ debtTo: d.to_person_id }} toName={d.to_name} />
             )}
           </li>
         ))}
@@ -188,7 +181,7 @@ export default async function DebtsPage({
                 {showsPayment(p.from_person_id, p.to_person_id) &&
                   paidRecently(p.settled_at, now) &&
                   !debts.some((d) => d.from_person_id === p.from_person_id && d.to_person_id === p.to_person_id) && (
-                    <PaymentInfo tripId={id} toPersonId={p.to_person_id} toName={name(p.to_person_id)} />
+                    <PaymentInfo tripId={id} from={{ debtTo: p.to_person_id }} toName={name(p.to_person_id)} />
                   )}
               </li>
             ))}

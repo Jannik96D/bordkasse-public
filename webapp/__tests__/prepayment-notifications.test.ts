@@ -34,11 +34,9 @@ import {
   crewDueLabel,
   formatNotifiedAt,
   itemNoticeRecipients,
-  normalizeWeroId,
   notifyResultMessage,
   trancheShares,
   allocateCoverage,
-  weroIdForItem,
 } from "@/lib/prepayments/notify";
 import { renderWhatsAppText, DEFAULT_WHATSAPP_TEMPLATE } from "@/lib/prepayments/whatsapp";
 import {
@@ -233,21 +231,6 @@ describe("itemNoticeRecipients", () => {
   });
 });
 
-describe("Wero-Regel (Helfer)", () => {
-  it("normalizeWeroId: leer/Whitespace/null → null, sonst getrimmt", () => {
-    expect(normalizeWeroId("")).toBeNull();
-    expect(normalizeWeroId("   ")).toBeNull();
-    expect(normalizeWeroId(null)).toBeNull();
-    expect(normalizeWeroId(" +49 170 ")).toBe("+49 170");
-  });
-  it("weroIdForItem: nur wenn die vorstreckende Person den Posten empfängt", () => {
-    expect(weroIdForItem({ planWeroId: "W1", advancerId: SKIPPER, payeeId: SKIPPER })).toBe("W1");
-    expect(weroIdForItem({ planWeroId: "W1", advancerId: ANNA, payeeId: SKIPPER })).toBeNull();
-    expect(weroIdForItem({ planWeroId: "  ", advancerId: SKIPPER, payeeId: SKIPPER })).toBeNull();
-    expect(weroIdForItem({ planWeroId: "W1", advancerId: null, payeeId: SKIPPER })).toBeNull();
-  });
-});
-
 describe("crewDueLabel — 3 Tage Puffer, Clamp, ohne Fälligkeit", () => {
   it("zieht 3 Tage ab", () => {
     expect(crewDueLabel("2027-03-10", "2027-01-01")).toBe("7.3.2027");
@@ -284,22 +267,16 @@ describe("allocateCoverage — Überzahlung verrechnen, nie negativ", () => {
   });
 });
 
-describe("WhatsApp-Text — Wero-Regel", () => {
+describe("WhatsApp-Text ohne Zahlungsdaten", () => {
   const base = { name: "Anna", trancheLabel: "Endzahlung", tripName: "Ostsee", amount: 100, dueDate: "2027-04-10" };
-  it("mit Wero-ID → Zeile mit ID", () => {
-    expect(renderWhatsAppText({ ...base, weroId: "W-1" })).toMatch(/Wero:\s+W-1/);
+  it("Default nennt keine Zahlungsdaten, nur den Ort", () => {
+    const t = renderWhatsAppText(base);
+    expect(t).toContain("steht in der App unter „Anzahlungen“");
+    expect(t).toContain("Verwendungszweck: Anzahlung Ostsee Endzahlung");
+    expect(DEFAULT_WHATSAPP_TEMPLATE).not.toContain("{{wero_link_or_id}}");
   });
-  it("ohne / Whitespace → keine Wero-Zeile im Default", () => {
-    for (const weroId of [null, "", "   "]) {
-      const t = renderWhatsAppText({ ...base, weroId, weroLink: "  " });
-      expect(t.toLowerCase()).not.toContain("wero");
-      expect(t).toContain("Verwendungszweck: Anzahlung Ostsee Endzahlung");
-    }
-    expect(DEFAULT_WHATSAPP_TEMPLATE).toContain("Wero:");
-  });
-  it("eigene Vorlage: Platzhalter mitten im Satz wird leer ersetzt", () => {
-    const t = renderWhatsAppText({ ...base, template: "Zahl an {{wero_link_or_id}} bitte, {{name}}", weroId: " " });
-    expect(t).toBe("Zahl an  bitte, Anna");
+  it("alte gespeicherte Vorlage: der Platzhalter verweist auf die App", () => {
+    expect(renderWhatsAppText({ ...base, template: "Wero: {{wero_link_or_id}}, {{name}}" })).toBe("Wero: steht in der App, Anna");
   });
 });
 
@@ -325,50 +302,44 @@ describe("notifyResultMessage / formatNotifiedAt", () => {
 // ═════════════════════════════════════════════════════════════════════════
 const item = { label: "Flüge <b>", categoryName: "An-/Abreise" };
 
-describe("Wero-Regel in den Mails", () => {
-  const crewItem = (weroId: string | null) =>
+describe("So geht's in den Mails", () => {
+  const crewItem = () =>
     renderItemAnnounceCrewMail({
       isUpdate: false, recipientName: "Anna", payeeName: "Jannik", tripName: "Ostsee", tripType: "sailing",
-      item, amount: 100, crewDue: "7.3.2027", weroId, appUrl: "https://x.test/p",
+      item, amount: 100, crewDue: "7.3.2027", appUrl: "https://x.test/p",
     });
-  const crewPlan = (weroId: string | null) =>
+  const crewPlan = () =>
     renderPlanAnnounceCrewMail({
       isUpdate: false, recipientName: "Anna", advancerName: "Jannik", tripName: "Ostsee", tripType: "sailing",
-      total: 500, tranches: [{ label: "1. Anzahlung", amount: 250, crewDue: "1.2.2027" }], weroId, appUrl: "https://x.test/p",
+      total: 500, tranches: [{ label: "1. Anzahlung", amount: 250, crewDue: "1.2.2027" }], appUrl: "https://x.test/p",
     });
-  const reminder = (weroId: string | null) =>
+  const reminder = () =>
     renderPrepaymentReminderMail({
       recipientName: "Anna", tripName: "Ostsee", advancerName: "Jannik", appUrl: "https://x.test/p", tripType: "sailing",
-      tranches: [{ label: "Endzahlung", due_date: "1.2.2027", amount_due: 100, amount_total: 100 }], weroId,
+      tranches: [{ label: "Endzahlung", due_date: "1.2.2027", amount_due: 100, amount_total: 100 }],
     });
 
-  for (const [name, render] of [["Posten angelegt", crewItem], ["Plan angelegt", crewPlan], ["Erinnerung (bestehend)", reminder]] as const) {
-    it(`${name}: mit Wero-ID → Wero-Block mit ID`, () => {
-      const m = render("WERO-123");
-      expect(m.html).toContain("WERO-123");
-      expect(m.html).toContain("Wero");
-      expect(m.text).toContain("WERO-123");
-    });
-    it(`${name}: ohne / nur Whitespace → Wero kommt nicht vor`, () => {
-      for (const id of [null, "   "]) {
-        const m = render(id);
-        expect(m.html.toLowerCase()).not.toContain("wero");
-        expect(m.text.toLowerCase()).not.toContain("wero");
+  for (const [name, render] of [["Posten angelegt", crewItem], ["Plan angelegt", crewPlan], ["Erinnerung", reminder]] as const) {
+    it(`${name}: verweist auf die App statt auf Zahlungsdaten`, () => {
+      const m = render();
+      for (const x of [m.html, m.text]) {
+        expect(x).toContain("steht in der App unter „Anzahlungen“");
+        expect(x).not.toMatch(/wero|iban|paypal/i);
       }
     });
   }
 
-  it("Plan-Mail: Verwendungszweck auch ohne Wero (neutral)", () => {
-    expect(norm(crewPlan(null).text)).toContain("Verwendungszweck: Anzahlung Ostsee");
+  it("Plan-Mail: Verwendungszweck steht dabei", () => {
+    expect(norm(crewPlan().text)).toContain("Verwendungszweck: Anzahlung Ostsee");
   });
 });
 
 describe("Escaping frei editierbarer Texte", () => {
   const evil = `<img src=x onerror=alert(1)>`;
-  it("Posten-Crew-Mail escaped Label, Kategorie, Namen, Törn, Wero-ID", () => {
+  it("Posten-Crew-Mail escaped Label, Kategorie, Namen, Törn", () => {
     const m = renderItemAnnounceCrewMail({
       isUpdate: true, recipientName: evil, payeeName: evil, tripName: evil, tripType: "sailing",
-      item: { label: evil, categoryName: evil }, amount: 1, crewDue: null, weroId: evil, appUrl: "https://x.test",
+      item: { label: evil, categoryName: evil }, amount: 1, crewDue: null, appUrl: "https://x.test",
     });
     expect(m.html).not.toContain("<img src=x");
     expect(m.html).toContain("&lt;img");
@@ -386,7 +357,7 @@ describe("Escaping frei editierbarer Texte", () => {
       }).html,
       renderPlanAnnounceCrewMail({
         isUpdate: false, recipientName: evil, advancerName: evil, tripName: evil, tripType: "sailing", total: 1,
-        tranches: [{ label: evil, amount: 1, crewDue: evil }], weroId: null, appUrl: "https://x.test",
+        tranches: [{ label: evil, amount: 1, crewDue: evil }], appUrl: "https://x.test",
       }).html,
       renderItemNoticeMail({
         kind: "item_payment_rejected", role: "payee", recipientName: evil, actorName: evil, payerName: evil, payeeName: evil,
@@ -408,7 +379,7 @@ describe("Frist in der Posten-Mail", () => {
   it("mit Crewfrist → Datum, ohne → „Frist folgt“", () => {
     const base = {
       isUpdate: false, recipientName: "Anna", payeeName: "Jannik", tripName: "Ostsee", tripType: "sailing" as const,
-      item, amount: 100, weroId: null, appUrl: "https://x.test",
+      item, amount: 100, appUrl: "https://x.test",
     };
     const dated = renderItemAnnounceCrewMail({ ...base, crewDue: "7.3.2027" });
     expect(dated.text).toContain("Bis wann: 7.3.2027");
@@ -424,7 +395,7 @@ describe("Reise-Typ „other“", () => {
   it("nutzt Urlaubskasse/Reise statt Bordkasse/Törn im Inhalt", () => {
     const m = renderPlanAnnounceCrewMail({
       isUpdate: false, recipientName: "Anna", advancerName: "Jannik", tripName: "Rom", tripType: "other", total: 100,
-      tranches: [{ label: "Endzahlung", amount: 100, crewDue: "1.2.2027" }], weroId: null, appUrl: "https://x.test",
+      tranches: [{ label: "Endzahlung", amount: 100, crewDue: "1.2.2027" }], appUrl: "https://x.test",
     });
     expect(norm(m.text)).toContain("Urlaubsanzahlung");
     expect(m.text).toContain("die Reise");
@@ -433,7 +404,7 @@ describe("Reise-Typ „other“", () => {
     expect(m.html).toContain("Zahlungen öffnen");
     const it2 = renderItemAnnounceCrewMail({
       isUpdate: false, recipientName: "Anna", payeeName: "Jannik", tripName: "Rom", tripType: "other",
-      item, amount: 100, crewDue: null, weroId: null, appUrl: "https://x.test",
+      item, amount: 100, crewDue: null, appUrl: "https://x.test",
     });
     expect(it2.html).toContain("Zahlungen öffnen");
     expect(it2.text).toContain("die Reise");
@@ -518,21 +489,6 @@ describe("saveItem — Mail „Posten angelegt“", () => {
     const res = await saveItem({ status: "idle" }, payloadFd(createPayload));
     expect(res.status).toBe("ok");
     expect(mockedSendMails).not.toHaveBeenCalled();
-  });
-
-  it("Wero-ID des Plans nur, wenn die vorstreckende Person den Posten empfängt", async () => {
-    setup(tables({ prepayment_plan: [{ trip_id: TRIP, advancer_person_id: SKIPPER, wero_id: "WERO-9", total_amount: 100 }] }));
-    await saveItem({ status: "idle" }, payloadFd(createPayload));
-    expect(mails().every((m) => m.text!.includes("WERO-9"))).toBe(true);
-
-    vi.clearAllMocks();
-    mockedSendMails.mockImplementation(async (msgs) => msgs.map(() => ({ ok: true as const, id: "m" })));
-    mockedPerson.mockResolvedValue({ id: SKIPPER, display_name: "Jannik" } as never);
-    mockedSkipper.mockResolvedValue({ ok: true, personId: SKIPPER });
-    setup(tables({ prepayment_plan: [{ trip_id: TRIP, advancer_person_id: ANNA, wero_id: "WERO-9", total_amount: 100 }] }));
-    await saveItem({ status: "idle" }, payloadFd(createPayload));
-    expect(mails().length).toBeGreaterThan(0);
-    for (const m of mails()) expect(m.text!.toLowerCase()).not.toContain("wero");
   });
 });
 
@@ -661,7 +617,7 @@ describe("Posten-Zahlungen — Benachrichtigungen", () => {
 // ─────────────────────────────────────────────────────────────────────────
 function planTables(extra: Partial<Record<string, Row[]>> = {}) {
   return tables({
-    prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, wero_id: "", total_amount: 1000, crew_notified_at: null }],
+    prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, total_amount: 1000, crew_notified_at: null }],
     prepayment_obligations: [
       { trip_id: TRIP, person_id: SKIPPER, total_amount: 250 },
       { trip_id: TRIP, person_id: ANNA, total_amount: 250 },
@@ -690,8 +646,7 @@ describe("saveTranches — „Anzahlungsplan angelegt“ genau einmal", () => {
     expect(norm(ben.subject)).toBe("Yachtanzahlung: dein Anteil bis 7.1.2027");
     expect(ben.text).toContain("1. Anzahlung bis 7.1.2027: 200,00 €");
     expect(ben.text).toContain("Endzahlung bis 7.4.2027: 300,00 €");
-    // leere Wero-ID → kein Wort über Wero
-    expect(ben.text.toLowerCase()).not.toContain("wero");
+    expect(ben.text).toContain("steht in der App");
     expect(fake.rows("prepayment_plan")[0].crew_notified_at).toBeTruthy();
     expect(fake.rows("prepayment_plan")[0].crew_last_notified_at).toBeTruthy();
   });
@@ -709,7 +664,7 @@ describe("saveTranches — „Anzahlungsplan angelegt“ genau einmal", () => {
 
   it("schon informierter Plan (Backfill 0062) → keine Mail", async () => {
     setup(planTables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, wero_id: "", total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
     }));
     await saveTranches({ status: "idle" }, payloadFd(tranchePayload));
     expect(mockedSendMails).not.toHaveBeenCalled();
@@ -717,7 +672,7 @@ describe("saveTranches — „Anzahlungsplan angelegt“ genau einmal", () => {
 
   it("Admin stellt fertig, Anna streckt vor: Anna bekommt die Übersicht, Admin nichts", async () => {
     setup(planTables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: ANNA, wero_id: " W-1 ", total_amount: 1000, crew_notified_at: null }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: ANNA, total_amount: 1000, crew_notified_at: null }],
     }));
     mockedPerson.mockResolvedValue({ id: ADMIN, display_name: "Admin" } as never);
     await saveTranches({ status: "idle" }, payloadFd(tranchePayload));
@@ -728,7 +683,7 @@ describe("saveTranches — „Anzahlungsplan angelegt“ genau einmal", () => {
     expect(anna.text).toContain("An wen: Anbieter");
     expect(anna.text).not.toContain("Vercharterer");
     const ben = mails().find((m) => m.to === EMAIL[BEN])!;
-    expect(ben.text).toContain("Wero-Kontakt von Anna: W-1");
+    expect(ben.text).toContain("schicke deinen Anteil an Anna");
   });
 
   it("Migration 0062 fehlt (Claim scheitert) → Tranchen gespeichert, KEINE Mail", async () => {
@@ -828,7 +783,7 @@ describe("Knopf „Crew informieren“", () => {
 
   it("Posten-Update fordert niemanden auf, Bezahltes erneut zu zahlen", async () => {
     setup(tables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: SKIPPER, wero_id: "WERO-9", total_amount: 100 }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: SKIPPER, total_amount: 100 }],
       v_prepayment_item_payments: [
         { trip_id: TRIP, item_id: ITEM, person_id: ANNA, paid_amount: 100 },
         { trip_id: TRIP, item_id: ITEM, person_id: BEN, paid_amount: 50 },
@@ -837,16 +792,16 @@ describe("Knopf „Crew informieren“", () => {
     await notifyItemCrew(TRIP, ITEM);
     const anna = mails().find((m) => m.to === EMAIL[ANNA])!;
     expect(anna.text).toContain("Status: bereits vollständig bezahlt");
-    expect(anna.text.toLowerCase()).not.toContain("wero");
+    expect(anna.text).not.toContain("So geht's");
     expect(anna.text).not.toContain("Bitte zahlen bis");
     const ben = mails().find((m) => m.to === EMAIL[BEN])!;
     expect(ben.text).toContain("Noch offen: 100,00 €");
-    expect(ben.text).toContain("WERO-9");
+    expect(ben.text).toContain("So geht's");
   });
 
   it("Plan-Update: bezahlte Rate markiert, offene Summe, ohne Zahlungsblock wenn alles bezahlt", async () => {
     setup(planTables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, wero_id: "W-1", total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
       prepayment_tranches: [
         { id: T1, trip_id: TRIP, label: "1. Anzahlung", due_date: "2027-01-10", percent: 40, sort_order: 0 },
         { id: T2, trip_id: TRIP, label: "Endzahlung", due_date: "2027-04-10", percent: 60, sort_order: 1 },
@@ -860,16 +815,16 @@ describe("Knopf „Crew informieren“", () => {
     await notifyPlanCrew(TRIP);
     const anna = mails().find((m) => m.to === EMAIL[ANNA])!;
     expect(anna.text).toContain("Status: bereits vollständig bezahlt");
-    expect(anna.text.toLowerCase()).not.toContain("wero");
+    expect(anna.text).not.toContain("So geht's");
     const ben = mails().find((m) => m.to === EMAIL[BEN])!;
     expect(ben.text).toContain("1. Anzahlung bis 7.1.2027: 200,00 € (bezahlt)");
     expect(ben.text).toContain("Noch offen: 300,00 €");
-    expect(ben.text).toContain("W-1");
+    expect(ben.text).toContain("So geht\'s");
   });
 
   it("Posten-Update: offene Selbstmeldung → „wartet auf Bestätigung“ statt Aufforderung", async () => {
     setup(tables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: SKIPPER, wero_id: "WERO-9", total_amount: 100 }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: SKIPPER, total_amount: 100 }],
       v_prepayment_item_pending: [{ trip_id: TRIP, item_id: ITEM, person_id: ANNA, amount: 100 }],
     }));
     await notifyItemCrew(TRIP, ITEM);
@@ -877,7 +832,7 @@ describe("Knopf „Crew informieren“", () => {
     expect(anna.text).toContain("Status: gemeldet – wartet auf Bestätigung");
     expect(anna.text).not.toContain("Bis wann:");
     expect(anna.text).not.toContain("Bitte zahlen bis");
-    expect(anna.text.toLowerCase()).not.toContain("wero");
+    expect(anna.text).not.toContain("So geht's");
   });
 
   it("Selbstmeldungen nicht lesbar → fail-closed, keine Update-Mail", async () => {
@@ -889,7 +844,7 @@ describe("Knopf „Crew informieren“", () => {
 
   it("Plan-Update: Überzahlung einer Rate deckt die andere, Selbstmeldung zählt als gemeldet", async () => {
     setup(planTables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, wero_id: "W-1", total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
       prepayment_obligations: [
         { trip_id: TRIP, person_id: SKIPPER, total_amount: 0 },
         { trip_id: TRIP, person_id: ANNA, total_amount: 100 },
@@ -908,7 +863,7 @@ describe("Knopf „Crew informieren“", () => {
     await notifyPlanCrew(TRIP);
     const anna = mails().find((m) => m.to === EMAIL[ANNA])!;
     expect(anna.text).toContain("Status: bereits vollständig bezahlt");
-    expect(anna.text.toLowerCase()).not.toContain("wero");
+    expect(anna.text).not.toContain("So geht's");
     const ben = mails().find((m) => m.to === EMAIL[BEN])!;
     expect(ben.text).toContain("Status: gemeldet – wartet auf Bestätigung");
     expect(ben.text.toLowerCase()).not.toContain("wero");
@@ -930,7 +885,7 @@ describe("Knopf „Crew informieren“", () => {
 
   it("Plan-Mail: Raten summieren exakt auf den Anteil (kein Cent-Drift)", async () => {
     setup(planTables({
-      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, wero_id: "", total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
+      prepayment_plan: [{ trip_id: TRIP, advancer_person_id: null, total_amount: 1000, crew_notified_at: "2026-01-01T00:00:00Z" }],
       prepayment_obligations: [{ trip_id: TRIP, person_id: ANNA, total_amount: 100.01 }],
       prepayment_tranches: [
         { id: T1, trip_id: TRIP, label: "1. Anzahlung", due_date: "2027-01-10", percent: 50, sort_order: 0 },

@@ -10,8 +10,11 @@ import { sendMails } from "@/lib/email/send";
 import { paymentReleasedPush } from "@/lib/notify/payloads";
 import { sendPushToPersons } from "@/lib/notify/web-push";
 import {
-  formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl,
+  formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl, type PaymentDetails,
 } from "@/lib/payments/details";
+import {
+  ownPrepaymentDetails, prepaymentDues, prepaymentInfoFor, prepaymentSealContext,
+} from "@/lib/payments/prepayment";
 import { giroCodePng } from "@/lib/payments/qr";
 import { openDebts, paymentFor } from "@/lib/payments/release";
 import { sealPaymentDetails } from "@/lib/payments/seal";
@@ -40,10 +43,12 @@ export type PaymentInfoData = {
   qr: string | null;
 };
 
-/** Mitglied eines abgerechneten Törns, der noch nicht gelöscht ist. */
-async function guard(tripId: unknown): Promise<
-  { ok: true; tripId: string; me: string; supabase: Admin; trip: { name: string; trip_type: string | null } } | { ok: false; message: string }
-> {
+type Guard =
+  | { ok: true; tripId: string; me: string; supabase: Admin; trip: { name: string; trip_type: string | null } }
+  | { ok: false; message: string };
+
+/** Mitglied eines noch nicht gelöschten Törns. */
+async function memberGuard(tripId: unknown, needsSettlement: boolean): Promise<Guard> {
   const parsed = Id.safeParse(tripId);
   if (!parsed.success) return { ok: false, message: "Ungültige Anfrage." };
   const auth = await requireMember(parsed.data);
@@ -54,12 +59,13 @@ async function guard(tripId: unknown): Promise<
     .select("name, trip_type, settlement_announced_at, retention_purged_at")
     .eq("id", parsed.data)
     .maybeSingle();
-  if (error || !trip) return { ok: false, message: RETRY };
-  if (!trip.settlement_announced_at || trip.retention_purged_at) {
+  if (error || !trip || trip.retention_purged_at) return { ok: false, message: RETRY };
+  if (needsSettlement && !trip.settlement_announced_at) {
     return { ok: false, message: "Zahlungsdaten kannst du freigeben, sobald die Abrechnung verschickt ist." };
   }
   return { ok: true, tripId: parsed.data, me: auth.personId, supabase, trip };
 }
+const guard = (tripId: unknown) => memberGuard(tripId, true);
 
 /**
  * Nur wer mir gerade wirklich etwas schuldet, im Formular ausgewählt wurde UND
@@ -80,8 +86,8 @@ async function confirmedPayers(supabase: Admin, tripId: string, me: string, chos
 
 const NO_PAYERS = "Bitte wähle mindestens eine Person aus, die dir gerade Geld schuldet. Stimmt die Liste nicht mehr, lade die Seite neu.";
 
-/** Zahlungsdaten eingeben und für die angezeigten Personen freigeben. */
-export async function releasePaymentDetails(_prev: ReleaseState, formData: FormData): Promise<ReleaseState> {
+/** Formularwerte prüfen: Zahlungsdaten oder die Fehlermeldung fürs Feld. */
+function parseDetails(formData: FormData): PaymentDetails | Extract<ReleaseState, { status: "error" }> {
   const text = (key: string) => {
     const v = formData.get(key);
     return typeof v === "string" ? v.trim() : "";
@@ -116,22 +122,26 @@ export async function releasePaymentDetails(_prev: ReleaseState, formData: FormD
   if (!wero && !iban && !paypal) {
     return { status: "error", field: "wero", message: "Bitte trage mindestens einen Weg ein: Wero, IBAN oder PayPal." };
   }
+  return { weroId: wero, iban, accountHolder: iban ? holder : null, paypalHandle: paypal };
+}
 
+/** Zahlungsdaten nach der Abrechnung eingeben und für die ausgewählten Personen freigeben. */
+export async function releasePaymentDetails(_prev: ReleaseState, formData: FormData): Promise<ReleaseState> {
+  const details = parseDetails(formData);
+  if ("status" in details) return details;
   const g = await guard(formData.get("trip_id"));
   if (!g.ok) return { status: "error", message: g.message };
   try {
     const payers = await confirmedPayers(g.supabase, g.tripId, g.me, formData.getAll("payer_ids"));
     if (payers.length === 0) return { status: "error", message: NO_PAYERS };
-    const sealed = sealPaymentDetails(`${g.tripId}:${g.me}`, {
-      weroId: wero, iban, accountHolder: iban ? holder : null, paypalHandle: paypal,
-    });
+    const sealed = sealPaymentDetails(`${g.tripId}:${g.me}`, details);
     if (!sealed) {
       console.error("[bordkasse:payment] PAYMENT_DETAILS_KEY fehlt, nichts gespeichert");
       return { status: "error", message: RETRY };
     }
     const { error } = await g.supabase.from("trip_payment_details").upsert(
-      { trip_id: g.tripId, person_id: g.me, payer_ids: payers, sealed, idle_since: null, updated_at: new Date().toISOString() },
-      { onConflict: "trip_id,person_id" },
+      { trip_id: g.tripId, person_id: g.me, purpose: "settlement", payer_ids: payers, sealed, idle_since: null, updated_at: new Date().toISOString() },
+      { onConflict: "trip_id,person_id,purpose" },
     );
     if (error) throw new Error(error.code ?? "unbekannt");
     await notifyPayers(g.supabase, g.tripId, g.trip, g.me, payers);
@@ -149,7 +159,7 @@ export async function extendPaymentRelease(tripId: string, payerIds: string[]): 
   if (!g.ok) return g;
   try {
     const { data: row, error } = await g.supabase
-      .from("trip_payment_details").select("payer_ids").eq("trip_id", g.tripId).eq("person_id", g.me).maybeSingle();
+      .from("trip_payment_details").select("payer_ids").eq("trip_id", g.tripId).eq("person_id", g.me).eq("purpose", "settlement").maybeSingle();
     if (error) throw new Error(error.code ?? "unbekannt");
     if (!row) return { ok: false, message: "Deine Zahlungsdaten sind schon gelöscht. Bitte lade die Seite neu." };
     const before = row.payer_ids as string[];
@@ -161,6 +171,7 @@ export async function extendPaymentRelease(tripId: string, payerIds: string[]): 
       .update({ payer_ids: [...before, ...added], idle_since: null, updated_at: new Date().toISOString() })
       .eq("trip_id", g.tripId)
       .eq("person_id", g.me)
+      .eq("purpose", "settlement")
       .select("person_id");
     if (upErr) throw new Error(upErr.code ?? "unbekannt");
     if (!saved || saved.length === 0) return { ok: false, message: RETRY };
@@ -178,7 +189,7 @@ export async function deletePaymentDetails(tripId: string): Promise<{ ok: boolea
   const g = await guard(tripId);
   if (!g.ok) return g;
   const { error } = await g.supabase
-    .from("trip_payment_details").delete().eq("trip_id", g.tripId).eq("person_id", g.me);
+    .from("trip_payment_details").delete().eq("trip_id", g.tripId).eq("person_id", g.me).eq("purpose", "settlement");
   if (error) {
     console.error("[bordkasse:payment] Löschen:", error.code ?? "unbekannt");
     return { ok: false, message: RETRY };
@@ -201,23 +212,110 @@ export async function loadPaymentInfo(
   try {
     const found = await paymentFor(g.supabase, { tripId: g.tripId, ownerId, viewerId: g.me });
     if (!found) return { ok: false, message: "Diese Zahlungsdaten sind nicht mehr freigegeben. Bitte frag direkt nach." };
-    const { data: me } = await g.supabase.from("persons").select("display_name").eq("id", g.me).maybeSingle();
-    const reference = paymentReference(g.trip.name, me?.display_name ?? "");
-    const { details, amount } = found;
-    const png = await giroCodePng(details, amount, reference);
-    return {
-      ok: true,
-      data: {
-        weroId: details.weroId,
-        accountHolder: details.accountHolder,
-        iban: details.iban,
-        ibanFormatted: details.iban ? formatIban(details.iban) : null,
-        amount: formatAmount(amount),
-        reference,
-        paypalUrl: details.paypalHandle ? paypalUrl(details.paypalHandle, amount) : null,
-        qr: png ? `data:image/png;base64,${png.toString("base64")}` : null,
+    return { ok: true, data: await toInfo(g, found.details, found.amount) };
+  } catch (e) {
+    console.error("[bordkasse:payment] Anzeigen:", e instanceof Error ? e.message : "unbekannt");
+    return { ok: false, message: RETRY };
+  }
+}
+
+async function toInfo(
+  g: Extract<Guard, { ok: true }>,
+  details: PaymentDetails,
+  amount: number,
+  purpose = "",
+): Promise<PaymentInfoData> {
+  const { data: me } = await g.supabase.from("persons").select("display_name").eq("id", g.me).maybeSingle();
+  const reference = paymentReference(purpose ? `${g.trip.name} ${purpose}` : g.trip.name, me?.display_name ?? "");
+  const png = await giroCodePng(details, amount, reference);
+  return {
+    weroId: details.weroId,
+    accountHolder: details.accountHolder,
+    iban: details.iban,
+    ibanFormatted: details.iban ? formatIban(details.iban) : null,
+    amount: formatAmount(amount),
+    reference,
+    paypalUrl: details.paypalHandle ? paypalUrl(details.paypalHandle, amount) : null,
+    qr: png ? `data:image/png;base64,${png.toString("base64")}` : null,
+  };
+}
+
+/** Vor dem Törn: eigene Zahlungsdaten für Anzahlung und weitere Zahlungen speichern. Nur wer selbst vorstreckt. */
+export async function savePrepaymentDetails(_prev: ReleaseState, formData: FormData): Promise<ReleaseState> {
+  const details = parseDetails(formData);
+  if ("status" in details) return details;
+  const g = await memberGuard(formData.get("trip_id"), false);
+  if (!g.ok) return { status: "error", message: g.message };
+  try {
+    if (!(await prepaymentDues(g.supabase, g.tripId))?.receivers.has(g.me)) {
+      return { status: "error", message: "Zahlungsdaten trägt nur ein, wer selbst etwas vorstreckt." };
+    }
+    const sealed = sealPaymentDetails(prepaymentSealContext(g.tripId, g.me), details);
+    if (!sealed) {
+      console.error("[bordkasse:payment] PAYMENT_DETAILS_KEY fehlt, nichts gespeichert");
+      return { status: "error", message: RETRY };
+    }
+    const { error } = await g.supabase.from("trip_payment_details").upsert(
+      {
+        trip_id: g.tripId, person_id: g.me, purpose: "prepayment", payer_ids: [], sealed, idle_since: null,
+        updated_at: new Date().toISOString(),
       },
+      { onConflict: "trip_id,person_id,purpose" },
+    );
+    if (error) throw new Error(error.code ?? "unbekannt");
+  } catch (e) {
+    console.error("[bordkasse:payment] Anzahlung speichern:", e instanceof Error ? e.message : "unbekannt");
+    return { status: "error", message: RETRY };
+  }
+  revalidatePath(`/trips/${g.tripId}/prepayments`);
+  return { status: "ok" };
+}
+
+export async function deletePrepaymentDetails(tripId: string): Promise<{ ok: boolean; message?: string }> {
+  const g = await memberGuard(tripId, false);
+  if (!g.ok) return g;
+  const { error } = await g.supabase
+    .from("trip_payment_details").delete().eq("trip_id", g.tripId).eq("person_id", g.me).eq("purpose", "prepayment");
+  if (error) {
+    console.error("[bordkasse:payment] Löschen:", error.code ?? "unbekannt");
+    return { ok: false, message: RETRY };
+  }
+  revalidatePath(`/trips/${g.tripId}/prepayments`);
+  return { ok: true };
+}
+
+export type OwnDetails = { wero: string; iban: string; account_holder: string; paypal: string };
+
+/** Die EIGENEN Angaben von vor dem Törn, damit man sie nicht zweimal tippt. */
+export async function loadOwnPaymentDetails(tripId: string): Promise<OwnDetails | null> {
+  const g = await memberGuard(tripId, false);
+  if (!g.ok) return null;
+  try {
+    const d = await ownPrepaymentDetails(g.supabase, g.tripId, g.me);
+    return d && {
+      wero: d.weroId ?? "",
+      iban: d.iban ? formatIban(d.iban) : "",
+      account_holder: d.accountHolder ?? "",
+      paypal: d.paypalHandle ?? "",
     };
+  } catch (e) {
+    console.error("[bordkasse:payment] Eigene Daten:", e instanceof Error ? e.message : "unbekannt");
+    return null;
+  }
+}
+
+/** Zahlungsdaten der vorstreckenden Person für MEINEN offenen Anteil. */
+export async function loadPrepaymentInfo(
+  tripId: string,
+  source: string,
+): Promise<{ ok: true; data: PaymentInfoData } | { ok: false; message: string }> {
+  const g = await memberGuard(tripId, false);
+  if (!g.ok) return g;
+  if (source !== "plan" && !Id.safeParse(source).success) return { ok: false, message: "Ungültige Anfrage." };
+  try {
+    const found = await prepaymentInfoFor(g.supabase, { tripId: g.tripId, viewerId: g.me, source });
+    if (!found) return { ok: false, message: "Hier ist nichts mehr offen, oder die Zahlungsdaten wurden gelöscht." };
+    return { ok: true, data: await toInfo(g, found.details, found.due.amount, found.due.label) };
   } catch (e) {
     console.error("[bordkasse:payment] Anzeigen:", e instanceof Error ? e.message : "unbekannt");
     return { ok: false, message: RETRY };

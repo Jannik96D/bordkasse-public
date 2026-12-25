@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl, planWeroOf,
+  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl,
 } from "@/lib/payments/details";
 
 const IBAN = "DE89370400440532013000"; // offizielles Beispiel
@@ -68,20 +68,5 @@ describe("GiroCode", () => {
     expect(epcPayload({ ...details, iban: null }, 10, "x")).toBeNull();
     expect(epcPayload({ ...details, accountHolder: null }, 10, "x")).toBeNull();
     expect(epcPayload(details, 0, "x")).toBeNull();
-  });
-});
-
-describe("Wero-Kontakt aus dem Anzahlungsplan vorausfüllen", () => {
-  const plan = { advancer_person_id: "anna", wero_id: " +4915112345678 " };
-  it("nur bei der vorstreckenden Person selbst", () => {
-    expect(planWeroOf(plan, "skipper", "anna")).toBe("+4915112345678");
-    expect(planWeroOf(plan, "skipper", "skipper")).toBe("");
-    expect(planWeroOf(plan, "skipper", null)).toBe("");
-  });
-  it("ohne eigene Angabe streckt der Skipper vor", () =>
-    expect(planWeroOf({ ...plan, advancer_person_id: null }, "skipper", "skipper")).toBe("+4915112345678"));
-  it("ohne Plan oder ohne Kontakt leer", () => {
-    expect(planWeroOf(null, "anna", "anna")).toBe("");
-    expect(planWeroOf({ ...plan, wero_id: null }, "x", "anna")).toBe("");
   });
 });

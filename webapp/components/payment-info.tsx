@@ -2,24 +2,35 @@
 
 import { ChevronDown, Copy, Download, ExternalLink } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadPaymentInfo, type PaymentInfoData } from "@/lib/actions/payment-details";
+import { loadPaymentInfo, loadPrepaymentInfo, type PaymentInfoData } from "@/lib/actions/payment-details";
 import { pngFile, qrFileName, saveImage } from "@/lib/payments/save-image";
 import { useToast } from "@/components/toast-provider";
 
 /** „So zahlst du": Wero, IBAN, PayPal und GiroCode der empfangenden Person. */
-export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; toPersonId: string; toName: string }) {
+export function PaymentInfo({
+  tripId, from, toName, label,
+}: {
+  tripId: string;
+  /** Schuld nach der Abrechnung oder offener Anteil davor ("plan" bzw. ID der weiteren Zahlung). */
+  from: { debtTo: string } | { prepayment: string };
+  toName: string;
+  /** Wofür, z. B. „1. Anzahlung". */
+  label?: string;
+}) {
+  const debtTo = "debtTo" in from ? from.debtTo : null;
+  const source = "prepayment" in from ? from.prepayment : "";
   const { show } = useToast();
   // Erst beim Aufklappen vom Server: im Seiten-HTML stünden sie im Offline-Cache.
   const [data, setData] = useState<PaymentInfoData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const load = useCallback(async () => {
-    const res = await loadPaymentInfo(tripId, toPersonId).catch(() => null);
+    const res = await (debtTo ? loadPaymentInfo(tripId, debtTo) : loadPrepaymentInfo(tripId, source)).catch(() => null);
     // Inzwischen wieder zugeklappt? Dann nichts anzeigen und nichts behalten.
     if (!detailsRef.current?.open) return;
     if (res?.ok) setData(res.data);
     else setError(res?.message ?? "Keine Verbindung. Bitte klappe es gleich noch einmal auf.");
-  }, [tripId, toPersonId]);
+  }, [tripId, debtTo, source]);
 
   // Schon vor der Hydration aufgeklappt (langsames Handy): das toggle-Ereignis
   // ist dann verloren, sonst bliebe es bei „Lade …".
@@ -72,7 +83,7 @@ export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; to
       }}
       className="group mt-3 w-full rounded-md bg-paper-soft">
       <summary className="flex min-h-touch cursor-pointer items-center justify-between px-3 text-sm font-medium text-primary">
-        So zahlst du an {toName}
+        So zahlst du an {toName}{label ? `: ${label}` : ""}
         <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
       {!data && (

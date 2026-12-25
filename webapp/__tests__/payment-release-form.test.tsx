@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 vi.mock("@/lib/actions/payment-details", () => ({
   releasePaymentDetails: vi.fn(), extendPaymentRelease: vi.fn(async () => ({ ok: true })), deletePaymentDetails: vi.fn(),
+  loadOwnPaymentDetails: vi.fn(async () => ({ wero: "+4915112345678", iban: "", account_holder: "", paypal: "" })),
 }));
 
 import { PaymentRelease } from "@/app/trips/[id]/debts/payment-release";
@@ -23,7 +24,7 @@ async function render(props: Partial<Parameters<typeof PaymentRelease>[0]>) {
 }
 
 it("zeigt Beträge, lässt Einzelne abwählen und nennt Personen ohne Login", async () => {
-  const { box, button, click } = await render({ knownWero: "+4915112345678" });
+  const { box, button, click } = await render({});
   expect(box.textContent).toContain("Opa hat sich noch nicht angemeldet");
   await click(button("Zahlungsdaten freigeben"));
   const boxes = [...box.querySelectorAll<HTMLInputElement>("input[name=payer_ids]")];

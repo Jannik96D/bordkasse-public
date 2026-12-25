@@ -8,7 +8,6 @@
 
 import { escapeHtml, fmtEuro } from "./mail-shell";
 import { tripVocab } from "@/lib/trip-vocab";
-import { normalizeWeroId } from "@/lib/prepayments/notify";
 import { howToPayBlock, renderPaymentMail, shareSubject, tripPhrase, type Fact } from "./payment-mail";
 
 export type ReminderTrancheItem = {
@@ -22,7 +21,6 @@ export type PrepaymentReminderParams = {
   recipientName: string;
   tripName: string;
   tranches: ReminderTrancheItem[];
-  weroId?: string | null;
   /** Anzeigename der Person, an die die Crew zahlt (vorstreckende Person — Default = Skipper). */
   advancerName: string;
   appUrl: string;
@@ -36,9 +34,6 @@ export function renderPrepaymentReminderMail(p: PrepaymentReminderParams): {
   subject: string;
 } {
   const vocab = tripVocab(p.tripType);
-  // Wero-Regel (PR6, Entscheidung Nutzer): ohne Wero-ID (leer/Whitespace)
-  // erwähnt die Mail Wero mit keinem Wort — weder Block noch Hinweistext.
-  const weroId = normalizeWeroId(p.weroId);
   const totalOpen = p.tranches.reduce((s, t) => s + t.amount_due, 0);
 
   const rateHtml = p.tranches
@@ -69,9 +64,7 @@ export function renderPrepaymentReminderMail(p: PrepaymentReminderParams): {
     preheader: `Offene ${vocab.prepayment}: ${fmtEuro(totalOpen)} für ${p.tripName}`,
     appUrl: p.appUrl,
     facts,
-    how: howToPayBlock({ payeeName: p.advancerName, weroId, purpose: `Anzahlung ${p.tripName}` }),
-    hint: weroId
-      ? "So zahlst du mit Wero: In deiner Banking-App „Wero“ öffnen, die Handynummer oder E-Mail-Adresse von oben eingeben, dann Betrag und Verwendungszweck übernehmen."
-      : null,
+    how: howToPayBlock({ payeeName: p.advancerName, purpose: `Anzahlung ${p.tripName}` }),
+    hint: null,
   });
 }

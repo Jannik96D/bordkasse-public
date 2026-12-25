@@ -36,7 +36,7 @@ const ago = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 
 const debt = (from: string, to: string, amount = 50) => ({ from_person_id: from, from_name: names[from], to_person_id: to, amount });
 const row = (payers: string[], o: Row = {}) => ({
-  trip_id: TRIP, person_id: ANNA, payer_ids: payers, sealed: sealPaymentDetails(`${TRIP}:${ANNA}`, details), updated_at: ago(24), idle_since: null, ...o,
+  trip_id: TRIP, person_id: ANNA, purpose: "settlement", payer_ids: payers, sealed: sealPaymentDetails(`${TRIP}:${ANNA}`, details), updated_at: ago(24), idle_since: null, ...o,
 });
 let ghosts: string[] = [];
 let debts: Record<string, ReturnType<typeof debt>[]> = {};
@@ -135,10 +135,14 @@ describe("wer sieht die Daten?", () => {
       [...files("app"), ...files("lib"), ...files("components")].filter((f) => re.test(readFileSync(f, "utf8"))).sort();
     expect(using(/\bopenPaymentDetails\(/)).toEqual([
       "app/profile/actions.ts", // eigener Datenexport
+      "lib/payments/prepayment.ts",
       "lib/payments/release.ts",
       "lib/payments/seal.ts",
     ]);
     expect(using(/\bpaymentFor\(/)).toEqual(["lib/actions/payment-details.ts", "lib/payments/release.ts"]);
+    expect(using(/\bprepaymentInfoFor\(/)).toEqual(["lib/actions/payment-details.ts", "lib/payments/prepayment.ts"]);
+    // Der alte Klartext-Kontakt im Anzahlungsplan wird nirgends mehr gelesen oder geschrieben.
+    expect(using(/\bwero_id\b/)).toEqual([]);
   });
 });
 

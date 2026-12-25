@@ -2,8 +2,9 @@
 
 import { useActionState, useState, useTransition } from "react";
 import {
-  deletePaymentDetails, extendPaymentRelease, releasePaymentDetails, type ReleaseState,
+  deletePaymentDetails, extendPaymentRelease, loadOwnPaymentDetails, releasePaymentDetails, type OwnDetails, type ReleaseState,
 } from "@/lib/actions/payment-details";
+import { PaymentFields, usePaymentFields } from "@/components/payment-fields";
 import { useConfirm } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast-provider";
 import { cn, formatEuro } from "@/lib/utils";
@@ -24,7 +25,6 @@ export function PaymentRelease({
   tripId,
   payers: all,
   releasedTo,
-  knownWero = "",
   changed = false,
 }: {
   tripId: string;
@@ -32,12 +32,11 @@ export function PaymentRelease({
   payers: Payer[];
   /** Für wen schon freigegeben ist; null = noch nichts eingetragen. */
   releasedTo: string[] | null;
-  /** Eigener Wero-Kontakt aus dem Anzahlungsplan, zum Vorausfüllen. */
-  knownWero?: string;
   /** Seit der letzten Abrechnungsmail wurde etwas geändert. */
   changed?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [defaults, setDefaults] = useState<OwnDetails | null>(null);
   const [pending, startTransition] = useTransition();
   const { confirm, confirmDialog } = useConfirm();
   const { show } = useToast();
@@ -66,9 +65,18 @@ export function PaymentRelease({
         {noLoginHint}
         {payers.length > 0 && changedHint}
         {payers.length === 0 ? null : open ? (
-          <ReleaseForm tripId={tripId} payers={payers} knownWero={knownWero} onClose={() => setOpen(false)} />
+          <ReleaseForm tripId={tripId} payers={payers} defaults={defaults} onClose={() => setOpen(false)} />
         ) : (
-          <button type="button" onClick={() => setOpen(true)} className={cn(secondary, "mt-2")}>
+          <button type="button" disabled={pending}
+            // Vor dem Törn schon eingetragen? Dann nicht noch einmal tippen lassen.
+            onClick={() =>
+              startTransition(async () => {
+                setDefaults(await loadOwnPaymentDetails(tripId).catch(() => null));
+                setOpen(true);
+              })
+            }
+            className={cn(secondary, "mt-2")}
+          >
             Zahlungsdaten freigeben
           </button>
         )}
@@ -140,39 +148,12 @@ export function PaymentRelease({
 const initial: ReleaseState = { status: "idle" };
 
 function ReleaseForm({
-  tripId, payers, knownWero, onClose,
-}: { tripId: string; payers: Payer[]; knownWero: string; onClose: () => void }) {
+  tripId, payers, defaults, onClose,
+}: { tripId: string; payers: Payer[]; defaults: OwnDetails | null; onClose: () => void }) {
   const [state, formAction, pending] = useActionState(releasePaymentDetails, initial);
-  // Kontrolliert: React leert unkontrollierte Felder nach jeder Form-Action,
-  // auch nach einem Fehler.
-  const [values, setValues] = useState({ wero: knownWero, iban: "", account_holder: "", paypal: "" });
+  const fields = usePaymentFields(defaults);
   const [chosen, setChosen] = useState(() => payers.map((p) => p.id));
   const names = payers.filter((p) => chosen.includes(p.id)).map((p) => p.name);
-  const errorField = state.status === "error" ? state.field : undefined;
-
-  const field = (name: keyof typeof values, label: string, hint: string | null, extra: React.ComponentProps<"input">) => (
-    <div>
-      <label htmlFor={`pay-${name}`} className="block font-medium">
-        {label}
-      </label>
-      <input
-        id={`pay-${name}`}
-        name={name}
-        type="text"
-        value={values[name]}
-        onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
-        spellCheck={false}
-        aria-invalid={errorField === name || undefined}
-        aria-describedby={[hint ? `pay-${name}-hint` : "", errorField === name ? "pay-error" : ""].join(" ").trim() || undefined}
-        className={cn(
-          "mt-1 min-h-touch w-full rounded-md border border-rule bg-paper px-3 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20",
-          errorField === name && "border-danger ring-2 ring-danger/20",
-        )}
-        {...extra}
-      />
-      {hint && <p id={`pay-${name}-hint`} className="mt-1 text-xs text-ink-soft">{hint}</p>}
-    </div>
-  );
 
   return (
     <form action={formAction} className="mt-3 space-y-3 border-t border-rule pt-3">
@@ -197,19 +178,8 @@ function ReleaseForm({
       <p className="text-ink-soft">
         Ein Weg genügt. Die Daten werden verschlüsselt gespeichert und gelöscht, {DELETED_WHEN}.
       </p>
-      {field("wero", "Wero", knownWero
-        ? "Aus deinem Anzahlungsplan übernommen. Stimmt das noch?"
-        : "Handynummer oder E-Mail-Adresse, mit der du bei Wero angemeldet bist", {
-        autoComplete: "off", autoCapitalize: "none", maxLength: 254,
-      })}
-      {field("iban", "IBAN", null, { autoComplete: "off", autoCapitalize: "characters", maxLength: 60 })}
-      {values.iban.trim() !== "" && field("account_holder", "Konto läuft auf", null, { autoComplete: "name", maxLength: 70 })}
-      {field("paypal", "PayPal.Me-Name", "Steht in deinem PayPal.Me-Link hinter paypal.me/", {
-        autoComplete: "off", autoCapitalize: "none", maxLength: 200,
-      })}
-      {state.status === "error" && (
-        <p id="pay-error" className="text-danger" role="alert">{state.message}</p>
-      )}
+      {defaults && <p className="text-ink-soft">Übernommen aus deinen Angaben vor dem Törn. Stimmt das noch?</p>}
+      <PaymentFields {...fields} state={state} />
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"

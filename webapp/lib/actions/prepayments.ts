@@ -114,7 +114,7 @@ export async function savePrepaymentPlan(
     return { status: "error", message: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
   }
 
-  const { trip_id, split_method, total_amount, advancer_person_id, wero_id, whatsapp_template, cabin_types, obligations } = parsed.data;
+  const { trip_id, split_method, total_amount, advancer_person_id, whatsapp_template, cabin_types, obligations } = parsed.data;
 
   const auth = await requireSkipperOrAdmin(trip_id);
   if (!auth.ok) return { status: "error", message: auth.message };
@@ -220,7 +220,6 @@ export async function savePrepaymentPlan(
         split_method,
         total_amount,
         advancer_person_id: advancer_person_id || null,
-        wero_id: wero_id || null,
         whatsapp_template: whatsapp_template || null,
       },
       { onConflict: "trip_id" },

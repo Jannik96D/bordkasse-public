@@ -181,7 +181,6 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
     const text = renderBulkWhatsAppText({
       template: plan.whatsapp_template || defaultWhatsappTemplate(vocab),
       tripName,
-      weroId: plan.wero_id,
       persons,
     });
     setWhatsAppModal({ text, title: `Sammelnachricht für ${persons.length} Personen` });
@@ -203,7 +202,6 @@ export function PrepaymentMatrix({ tripId, tripName, tripType = "sailing", plan,
       tripName,
       amount: open,
       dueDate: toCrewDueDate(firstTranche.due_date),
-      weroId: plan.wero_id,
     });
     setWhatsAppModal({ text, title: `WhatsApp-Text für ${member.display_name}` });
   }

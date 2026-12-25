@@ -105,13 +105,3 @@ export function epcPayload(details: PaymentDetails, amount: number, reference: s
     oneLine(reference, 140),
   ].join("\n");
 }
-
-/** Der eigene Wero-Kontakt aus dem Anzahlungsplan; "" für alle außer der vorstreckenden Person. */
-export function planWeroOf(
-  plan: { advancer_person_id: string | null; wero_id: string | null } | null | undefined,
-  tripSkipperId: string | null | undefined,
-  personId: string | null | undefined,
-): string {
-  if (!plan || !personId || (plan.advancer_person_id ?? tripSkipperId) !== personId) return "";
-  return plan.wero_id?.trim() ?? "";
-}

@@ -304,6 +304,12 @@ const features: Feature[] = [
           und löscht sie wenige Tage, nachdem alle gezahlt haben, spätestens
           nach 90 Tagen.
         </p>
+        <p className="mt-2">
+          Streckst du vor dem Törn etwas vor, trägst du deine Daten unter
+          „Anzahlungen“ ein. Dort sieht sie nur, wer dir noch einen Anteil
+          schuldet. Nach der Abrechnung sind sie schon vorausgefüllt, wenn sie
+          noch gespeichert sind.
+        </p>
       </>
     ),
     screenshot: "/about/21-zahlungsdaten.webp",
@@ -415,8 +421,9 @@ const features: Feature[] = [
           70 % Endzahlung kurz vor dem Törn. Die App benennt sie automatisch
           durch (1. Anzahlung, 2. Anzahlung … Endzahlung); die Summe muss
           100 % ergeben.
-          Eine WhatsApp-Vorlage und der Wero-Kontakt der vorstreckenden Person lassen sich
-          ebenfalls hier hinterlegen.
+          Auch eine WhatsApp-Vorlage lässt sich hier hinterlegen. Ihre
+          Zahlungsdaten trägt die vorstreckende Person selbst unter
+          „Anzahlungen“ ein.
         </p>
       </>
     ),
@@ -439,7 +446,7 @@ const features: Feature[] = [
           den Raten auf (1. Anzahlung, Endzahlung …), jede mit eigenem
           Status und eigenem Knopf. Über die <strong>Glocke</strong>{" "}
           <TextIcon icon={Bell} /> in der Zeile schickt der Skipper eine
-          persönliche Erinnerungs-Mail mit Wero-Kontakt und Verwendungszweck;
+          persönliche Erinnerungs-Mail mit Betrag, Frist und Verwendungszweck;
           über die <strong>Sprechblase</strong>{" "}
           <TextIcon icon={MessageCircle} /> bekommt er einen
           WhatsApp-Vorschlagstext zum Kopieren.

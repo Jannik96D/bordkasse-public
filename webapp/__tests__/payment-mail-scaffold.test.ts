@@ -37,20 +37,20 @@ const item = { label: "Flüge", categoryName: "An-/Abreise" };
 
 type Mail = { html: string; text: string; subject: string };
 
-/** Jede Mail-Funktion mit Beispieldaten — beide Reise-Typen, mit/ohne Wero-ID. */
-function allMails(tripType: "sailing" | "other", weroId: string | null): Record<string, Mail> {
+/** Jede Mail-Funktion mit Beispieldaten — beide Reise-Typen. */
+function allMails(tripType: "sailing" | "other"): Record<string, Mail> {
   const base = { tripName: "Ostsee", tripType, appUrl: URL };
   return {
-    itemCrew: renderItemAnnounceCrewMail({ ...base, isUpdate: false, recipientName: "Anna", payeeName: "Jannik", item, amount: 180, crewDue: "9.10.2026", weroId }),
-    itemCrewUpdate: renderItemAnnounceCrewMail({ ...base, isUpdate: true, recipientName: "Anna", payeeName: "Jannik", item, amount: 180, crewDue: null, weroId }),
+    itemCrew: renderItemAnnounceCrewMail({ ...base, isUpdate: false, recipientName: "Anna", payeeName: "Jannik", item, amount: 180, crewDue: "9.10.2026" }),
+    itemCrewUpdate: renderItemAnnounceCrewMail({ ...base, isUpdate: true, recipientName: "Anna", payeeName: "Jannik", item, amount: 180, crewDue: null }),
     itemPayee: renderItemAnnouncePayeeMail({ ...base, isUpdate: false, recipientName: "Jannik", item, total: 540, providerDue: "12.10.2026", rows: [{ name: "Anna", amount: 180 }], ownAmount: 180 }),
     planCrew: renderPlanAnnounceCrewMail({
       ...base, isUpdate: false, recipientName: "Anna", advancerName: "Jannik", total: 500,
-      tranches: [{ label: "1. Anzahlung", amount: 200, crewDue: "7.1.2027" }, { label: "Endzahlung", amount: 300, crewDue: "7.4.2027" }], weroId,
+      tranches: [{ label: "1. Anzahlung", amount: 200, crewDue: "7.1.2027" }, { label: "Endzahlung", amount: 300, crewDue: "7.4.2027" }],
     }),
     planCrewUpdate: renderPlanAnnounceCrewMail({
       ...base, isUpdate: true, recipientName: "Anna", advancerName: "Jannik", total: 500,
-      tranches: [{ label: "Endzahlung", amount: 500, crewDue: "7.4.2027" }], weroId,
+      tranches: [{ label: "Endzahlung", amount: 500, crewDue: "7.4.2027" }],
     }),
     planAdvancer: renderPlanAnnounceAdvancerMail({
       ...base, isUpdate: false, recipientName: "Jannik", providerTotal: 1000,
@@ -64,7 +64,7 @@ function allMails(tripType: "sailing" | "other", weroId: string | null): Record<
     planPending: renderPaymentPendingMail({ skipperName: "Jannik", reporterName: "Anna", tripName: "Ostsee", trancheLabel: "1. Anzahlung", trancheDueDate: "10.1.2027", amount: 200, appUrl: URL, tripType }),
     planNotice: renderPrepaymentNoticeMail({ kind: "payment_rejected", recipientName: "Anna", actorName: "Admin", subjectPersonName: "Anna", amount: 200, trancheLabel: "1. Anzahlung", tripName: "Ostsee", appUrl: URL, tripType }),
     planReminder: renderPrepaymentReminderMail({
-      recipientName: "Anna", tripName: "Ostsee", tripType, appUrl: URL, advancerName: "Jannik", weroId,
+      recipientName: "Anna", tripName: "Ostsee", tripType, appUrl: URL, advancerName: "Jannik",
       tranches: [{ label: "1. Anzahlung", due_date: "7.1.2027", amount_due: 200, amount_total: 200 }],
     }),
     charterReminder: renderCharterReminderMail({
@@ -84,7 +84,7 @@ describe("Gerüst-Helfer: Betreff-Muster", () => {
   it("Zustellbarkeit: kein Geldbetrag und kein „überfällig“ im Betreff (Spam-Muster)", () => {
     expect(nb(shareSubject({ what: "Flüge", due: "12.10.", overdueSince: "1.9.2026" }))).toBe("Flüge: dein Anteil – Frist war 1.9.2026");
     expect(nb(advanceSubject({ what: "Flüge", due: "12.10.", overdueSince: "1.9.2026" }))).toBe("Flüge: du streckst vor – Frist war 1.9.2026");
-    for (const m of Object.values(allMails("sailing", "wero@example.com"))) {
+    for (const m of Object.values(allMails("sailing"))) {
       expect(m.subject).not.toMatch(/€|\d,\d\d/);
       expect(m.subject.toLowerCase()).not.toContain("überfällig");
     }
@@ -100,45 +100,35 @@ describe("Gerüst-Helfer: Betreff-Muster", () => {
 
 describe("Alle Zahlungs-Mails: gleiches Gerüst", () => {
   for (const tripType of ["sailing", "other"] as const) {
-    for (const weroId of [null, "   ", "WERO-1"]) {
-      const hasWero = !!weroId?.trim();
-      const label = `${tripType}, ${hasWero ? "mit" : "ohne"} Wero-ID${weroId === "   " ? " (nur Leerzeichen)" : ""}`;
-      const mails = allMails(tripType, weroId);
+    const mails = allMails(tripType);
 
-      it(`kein „Posten“ in Betreff, HTML und Text (${label})`, () => {
-        for (const [name, m] of Object.entries(mails)) {
-          expect(m.subject, name).not.toMatch(/Posten/i);
-          expect(m.html, name).not.toMatch(/Posten/i);
-          expect(m.text, name).not.toMatch(/Posten/i);
-          // Anbieter heißt immer „Anbieter“.
-          expect(m.text + m.html, name).not.toMatch(/Vercharterer|Charteragentur/);
-        }
-      });
+    it(`kein „Posten“ in Betreff, HTML und Text (${tripType})`, () => {
+      for (const [name, m] of Object.entries(mails)) {
+        expect(m.subject, name).not.toMatch(/Posten/i);
+        expect(m.html, name).not.toMatch(/Posten/i);
+        expect(m.text, name).not.toMatch(/Posten/i);
+        // Anbieter heißt immer „Anbieter“.
+        expect(m.text + m.html, name).not.toMatch(/Vercharterer|Charteragentur/);
+      }
+    });
 
-      it(`einheitlicher CTA „Zahlungen öffnen“ in jeder Mail (${label})`, () => {
-        for (const [name, m] of Object.entries(mails)) {
-          expect(m.html, name).toContain("Zahlungen öffnen");
-          expect(m.text, name).toContain(`Zahlungen öffnen: ${URL}`);
-        }
-      });
+    it(`einheitlicher CTA „Zahlungen öffnen“ in jeder Mail (${tripType})`, () => {
+      for (const [name, m] of Object.entries(mails)) {
+        expect(m.html, name).toContain("Zahlungen öffnen");
+        expect(m.text, name).toContain(`Zahlungen öffnen: ${URL}`);
+      }
+    });
 
-      it(`Wero-Regel: ohne Wero-ID nirgends „Wero“, mit ID in den Zahlungsweg-Mails (${label})`, () => {
-        const shareMails = ["itemCrew", "planCrew", "planReminder"];
-        if (!hasWero) {
-          for (const m of Object.values(mails)) {
-            // „Wero“ darf auch in der freien Notiz („via Wero“) auftauchen — die Notiz ist Nutzereingabe.
-            const withoutNote = m.text.replace(/Notiz von .*\n/g, "");
-            expect(withoutNote.toLowerCase(), m.subject).not.toContain("wero");
-          }
-        } else {
-          for (const name of shareMails) expect(mails[name].text, name).toContain("Wero-Kontakt von Jannik: WERO-1");
-        }
-      });
-    }
+    it(`Zahlungsdaten stehen in der App, nicht in der Mail (${tripType})`, () => {
+      for (const name of ["itemCrew", "planCrew", "planReminder"]) {
+        expect(mails[name].text, name).toContain("steht in der App unter „Anzahlungen“");
+        expect(mails[name].text, name).toContain("Verwendungszweck:");
+      }
+    });
   }
 
   it("Anteil-Mails: Blöcke „Dein Anteil · Bis wann · An wen · So geht's“ in dieser Reihenfolge", () => {
-    const mails = allMails("sailing", "W-1");
+    const mails = allMails("sailing");
     for (const name of ["itemCrew", "planCrew", "planReminder"]) {
       const t = mails[name].text;
       const order = ["Dein Anteil:", "Bis wann:", "An wen:", "So geht's:"].map((k) => t.indexOf(k));
@@ -152,7 +142,7 @@ describe("Alle Zahlungs-Mails: gleiches Gerüst", () => {
   });
 
   it("Vorstreck-Mails (Plan UND weitere Zahlung): „Du streckst vor · Bis wann · An wen“ + So geht's", () => {
-    const mails = allMails("sailing", null);
+    const mails = allMails("sailing");
     for (const name of ["itemPayee", "planAdvancer", "itemPayeeReminder", "charterReminder"]) {
       const t = mails[name].text;
       expect(t, name).toContain("Du streckst vor:");
@@ -164,7 +154,7 @@ describe("Alle Zahlungs-Mails: gleiches Gerüst", () => {
   });
 
   it("Betreffe: gleiches Muster für Plan und weitere Zahlung, Update mit „Geändert: “", () => {
-    const m = allMails("sailing", null);
+    const m = allMails("sailing");
     expect(nb(m.itemCrew.subject)).toBe("Flüge: dein Anteil bis 9.10.2026");
     expect(nb(m.planCrew.subject)).toBe("Yachtanzahlung: dein Anteil bis 7.1.2027");
     expect(nb(m.itemCrewUpdate.subject)).toBe("Geändert: Flüge: dein Anteil – Frist folgt");
@@ -174,11 +164,11 @@ describe("Alle Zahlungs-Mails: gleiches Gerüst", () => {
     expect(nb(m.itemCrewReminder.subject)).toBe("Erinnerung: Flüge: dein Anteil bis 9.10.2026");
     expect(nb(m.planReminder.subject)).toBe("Erinnerung: Yachtanzahlung: dein Anteil bis 7.1.2027");
     // Reise-Typ „other“ über das Vokabular, nichts hartkodiert.
-    expect(nb(allMails("other", null).planCrew.subject)).toBe("Urlaubsanzahlung: dein Anteil bis 7.1.2027");
+    expect(nb(allMails("other").planCrew.subject)).toBe("Urlaubsanzahlung: dein Anteil bis 7.1.2027");
   });
 
   it("Status-Wörter einheitlich in Betreff und Faktenkarte (Plan UND weitere Zahlung)", () => {
-    const m = allMails("sailing", null);
+    const m = allMails("sailing");
     for (const name of ["itemPending", "planPending"]) {
       expect(m[name].subject, name).toContain(PAYMENT_STATUS.pending);
       expect(m[name].text, name).toContain(`Status: ${PAYMENT_STATUS.pending}`);
@@ -238,7 +228,7 @@ describe("Pushs: nennen die Sache + Betrag/Frist, nie „Posten“", () => {
 });
 
 describe("Bereits bezahlter Anteil: Zeile „Status“ statt Satz in „Bis wann“ (Plan UND weitere Zahlung)", () => {
-  const base = { tripName: "Ostsee", tripType: "sailing" as const, appUrl: URL, recipientName: "Anna", weroId: null };
+  const base = { tripName: "Ostsee", tripType: "sailing" as const, appUrl: URL, recipientName: "Anna" };
   const itemPaid = renderItemAnnounceCrewMail({ ...base, isUpdate: true, payeeName: "Jannik", item, amount: 180, paid: 180, crewDue: "9.10.2026" });
   const planPaid = renderPlanAnnounceCrewMail({
     ...base, isUpdate: true, advancerName: "Jannik", total: 200,
@@ -265,8 +255,8 @@ describe("Reise-Typ other: Fließtext der Plan-Mails nutzt vocab.prepayment", ()
   const base = { tripName: "Rom", tripType: "other" as const, appUrl: URL };
   it("Crew- und Vorstreck-Mail, auch als Update", () => {
     const mails = [
-      renderPlanAnnounceCrewMail({ ...base, isUpdate: true, recipientName: "Anna", advancerName: "Jannik", total: 100, tranches: [{ label: "Endzahlung", amount: 100, crewDue: "1.2.2027" }], weroId: null }),
-      renderPlanAnnounceCrewMail({ ...base, isUpdate: false, recipientName: "Anna", advancerName: "Jannik", total: 100, tranches: [{ label: "Endzahlung", amount: 100, crewDue: "1.2.2027" }], weroId: null }),
+      renderPlanAnnounceCrewMail({ ...base, isUpdate: true, recipientName: "Anna", advancerName: "Jannik", total: 100, tranches: [{ label: "Endzahlung", amount: 100, crewDue: "1.2.2027" }] }),
+      renderPlanAnnounceCrewMail({ ...base, isUpdate: false, recipientName: "Anna", advancerName: "Jannik", total: 100, tranches: [{ label: "Endzahlung", amount: 100, crewDue: "1.2.2027" }] }),
       renderPlanAnnounceAdvancerMail({ ...base, isUpdate: true, recipientName: "Jannik", providerTotal: 100, tranches: [{ label: "Endzahlung", charterDue: "1.2.2027", toProvider: 100, fromCrew: 50 }], rows: [], ownAmount: 0 }),
       renderPlanAnnounceAdvancerMail({ ...base, isUpdate: false, recipientName: "Jannik", providerTotal: 100, tranches: [{ label: "Endzahlung", charterDue: "1.2.2027", toProvider: 100, fromCrew: 50 }], rows: [], ownAmount: 0 }),
     ];

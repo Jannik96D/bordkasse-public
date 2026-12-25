@@ -75,7 +75,7 @@ describe("Mail-Fehler enthalten keine Empfängeradresse", () => {
     vi.mocked(createAdminClient).mockReturnValue(
       fakeDb({
         trips: { data: { name: "Ostsee", skipper_id: ADVANCER, trip_type: "sailing" } },
-        prepayment_plan: { data: { wero_id: null, advancer_person_id: ADVANCER, total_amount: 1000 } },
+        prepayment_plan: { data: { advancer_person_id: ADVANCER, total_amount: 1000 } },
         persons: { data: { display_name: "Anna" } },
         persons_private: { data: { email: ADRESSE } },
         prepayment_obligations: { data: { total_amount: 500 } },

@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { pinAlcoholFlagInStartedTrips } from "@/lib/db/alcohol-pin";
+import { prepaymentSealContext } from "@/lib/payments/prepayment";
 import { openPaymentDetails } from "@/lib/payments/seal";
 import { todayIso } from "@/lib/utils";
 
@@ -128,7 +129,7 @@ export async function exportMyData(): Promise<ExportResult> {
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("paid_by", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_from", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_to", me).is("deleted_at", null),
-        supabase.from("trip_payment_details").select("trip_id, sealed").eq("person_id", me),
+        supabase.from("trip_payment_details").select("trip_id, purpose, sealed").eq("person_id", me),
       ]);
 
     // Ein unvollständiger DSGVO-Export ist schlimmer als gar keiner: ohne
@@ -144,9 +145,10 @@ export async function exportMyData(): Promise<ExportResult> {
       hinweis:
         "Export deiner in der Bordkasse gespeicherten personenbezogenen Daten (DSGVO Art. 20).",
       profil: { ...(profile.data ?? {}), ...(priv.data ?? {}) },
-      zahlungsdaten: ((payment.data ?? []) as { trip_id: string; sealed: string }[]).map((r) => ({
+      zahlungsdaten: ((payment.data ?? []) as { trip_id: string; purpose: string; sealed: string }[]).map((r) => ({
         trip_id: r.trip_id,
-        ...openPaymentDetails(`${r.trip_id}:${me}`, r.sealed),
+        zweck: r.purpose === "prepayment" ? "Anzahlung" : "Abrechnung",
+        ...openPaymentDetails(r.purpose === "prepayment" ? prepaymentSealContext(r.trip_id, me) : `${r.trip_id}:${me}`, r.sealed),
       })),
       mitgliedschaften: memberships.data ?? [],
       buchungen_bezahlt: paid.data ?? [],

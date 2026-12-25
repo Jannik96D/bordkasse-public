@@ -46,7 +46,8 @@ export async function releaseState(
     const { data, error } = await supabase
       .from("trip_payment_details")
       .select("person_id, payer_ids")
-      .eq("trip_id", tripId);
+      .eq("trip_id", tripId)
+      .eq("purpose", "settlement");
     if (error) throw new Error(error.message);
     const rows = (data ?? []) as { person_id: string; payer_ids: string[] }[];
     return {
@@ -76,6 +77,7 @@ export async function paymentFor(
     .select("payer_ids, sealed")
     .eq("trip_id", tripId)
     .eq("person_id", ownerId)
+    .eq("purpose", "settlement")
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!row || !(row.payer_ids as string[]).includes(viewerId)) return null;

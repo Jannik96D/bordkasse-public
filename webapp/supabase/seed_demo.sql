@@ -368,8 +368,8 @@ BEGIN
     (c_versicherung, trip_korsika, 'Versicherung',  'ShieldCheck',  5);
 
   -- ── Anzahlungs-Plan: 3500€ Yacht, Kojen-Aufteilung ───────────────────
-  INSERT INTO prepayment_plan (trip_id, split_method, total_amount, advancer_person_id, wero_id) VALUES
-    (trip_korsika, 'kojen', 3500.00, p_anna, 'anna.h');
+  INSERT INTO prepayment_plan (trip_id, split_method, total_amount, advancer_person_id) VALUES
+    (trip_korsika, 'kojen', 3500.00, p_anna);
 
   -- ── Kojen ────────────────────────────────────────────────────────────
   -- Anna in der Kapitänskabine 800€, andere vier paarweise in Doppelkoje 675€/Person.

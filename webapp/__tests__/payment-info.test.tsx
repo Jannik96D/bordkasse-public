@@ -4,17 +4,18 @@ import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 vi.mock("@/lib/actions/payment-details", () => ({
+  loadPrepaymentInfo: vi.fn(async () => ({ ok: false, message: "Hier ist nichts mehr offen" })),
   loadPaymentInfo: vi.fn(async () => ({
     ok: true,
     data: { weroId: "+4915112345678", accountHolder: null, iban: null, ibanFormatted: null, amount: "5,00", reference: "T, Ben", paypalUrl: null, qr: null },
   })),
 }));
 
-import { PaymentInfo } from "@/app/trips/[id]/debts/payment-info";
-import { loadPaymentInfo } from "@/lib/actions/payment-details";
+import { PaymentInfo } from "@/components/payment-info";
+import { loadPaymentInfo, loadPrepaymentInfo } from "@/lib/actions/payment-details";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const el = <PaymentInfo tripId="t" toPersonId="p" toName="Anna" />;
+const el = <PaymentInfo tripId="t" from={{ debtTo: "p" }} toName="Anna" />;
 
 function mount(open: boolean) {
   const box = document.createElement("div");
@@ -51,4 +52,15 @@ it("Wero steht zuerst, PayPal zuletzt (auch nach dem QR-Code)", async () => {
   const order = [">Wero<", ">IBAN<", "data:image/png", "paypal.me"].map((x) => html.indexOf(x));
   expect(order.every((i) => i > 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+it("vor dem Törn: fragt den offenen Anteil ab und nennt, wofür", async () => {
+  const pre = <PaymentInfo tripId="t" from={{ prepayment: "plan" }} toName="Anna" label="1. Anzahlung" />;
+  const box = document.createElement("div");
+  box.innerHTML = renderToString(pre);
+  box.querySelector("details")!.open = true;
+  await act(async () => { hydrateRoot(box, pre); });
+  expect(loadPrepaymentInfo).toHaveBeenCalledWith("t", "plan");
+  expect(box.textContent).toContain("So zahlst du an Anna: 1. Anzahlung");
+  expect(box.textContent).toContain("Hier ist nichts mehr offen");
 });

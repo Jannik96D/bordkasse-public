@@ -56,19 +56,14 @@ export default function DatenschutzPage() {
               Aufteilungen, geteilt nur mit den Crewmitgliedern dieses Törns.
             </li>
             <li>
-              <strong>Zahlungsdaten (freiwillig)</strong>: Bekommst du nach einer Abrechnung
-              Geld, kannst du für diesen Törn Wero-Kontakt (Handynummer oder
-              E-Mail-Adresse), IBAN mit Kontoinhaber oder PayPal.Me-Name eingeben. Sehen
-              können sie nur die Personen, für die du sie freigibst und die dir Geld
-              schulden. Sie werden verschlüsselt gespeichert, stehen in keiner Mail und
-              werden wenige Tage nach der letzten Zahlung gelöscht, spätestens nach 90 Tagen
-              oder wenn du sie selbst löschst. In Sicherungskopien können sie danach noch
-              eine Zeit lang verschlüsselt enthalten sein.
-            </li>
-            <li>
-              <strong>Wero-Kontakt im Anzahlungsplan (freiwillig)</strong>: Handynummer oder
-              E-Mail-Adresse der Person, die die Anzahlung vorstreckt. Ihn sieht die Crew
-              dieses Törns in den Zahlungsmails; er wird mit den Törndaten gelöscht.
+              <strong>Zahlungsdaten (freiwillig)</strong>: Bekommst du Geld von anderen, kannst
+              du für diesen Törn Wero-Kontakt (Handynummer oder E-Mail-Adresse), IBAN mit
+              Kontoinhaber oder PayPal.Me-Name eingeben. Streckst du eine Anzahlung oder eine
+              andere Zahlung vor, sehen die Daten nur Crewmitglieder, die dir noch einen Anteil
+              schulden. Nach der Abrechnung sehen sie nur die Personen, für die du sie freigibst
+              und die dir Geld schulden. Die Daten werden verschlüsselt gespeichert, stehen in
+              keiner Mail und lassen sich jederzeit von dir löschen. In Sicherungskopien können
+              sie danach noch eine Zeit lang verschlüsselt enthalten sein.
             </li>
             <li>
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion
@@ -169,7 +164,8 @@ export default function DatenschutzPage() {
           </p>
           <p className="mt-2">
             <strong>Zahlungsdaten</strong> (Wero-Kontakt, IBAN, PayPal) werden wenige Tage nach der
-            letzten Zahlung an dich gelöscht, spätestens 90 Tage nach der Freigabe. Speichert jemand,
+            letzten Zahlung an dich gelöscht. Spätestens gelöscht werden sie 30 Tage nach Törnende (Daten
+            für Anzahlungen) oder 90 Tage nach der Freigabe (Daten für die Abrechnung). Speichert jemand,
             der dir Geld schickt, den QR-Code als Bild, liegt es auf dessen Gerät.
           </p>
           <p className="mt-2">

@@ -709,7 +709,7 @@ Wero-Kontakt, IBAN und PayPal liegen verschlüsselt in `trip_payment_details`.
 Der Schlüssel darf nur in der App-Ressource stehen, nur zur Laufzeit
 („Available at Buildtime" aus), nicht im Supabase-Stack und nicht in Backups:
 sonst wäre ein gestohlenes Backup wieder lesbar. Erzeugen mit
-`openssl rand -base64 32`. Ohne den Schlüssel blendet die App die Freigabe aus.
+`openssl rand -base64 32`. Ohne den Schlüssel blendet die App Eingabe und Anzeige aus.
 Nach einem Wechsel sind gespeicherte Angaben unlesbar und werden neu eingegeben.
 
 ### Die beiden Crons

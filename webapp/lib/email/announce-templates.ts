@@ -12,12 +12,10 @@
  * `isUpdate` = Variante für den Knopf „Crew informieren" (Betreff „Geändert: …",
  * sonst identischer Inhalt mit den AKTUELLEN Beträgen/Fristen).
  *
- * WERO-REGEL (Entscheidung Nutzer): Ist keine Wero-ID übergeben (null — der
- * Aufrufer normalisiert leer/Whitespace über normalizeWeroId), erwähnt die
- * Mail Wero mit keinem Wort. Der Verwendungszweck ist ein neutraler Vorschlag
- * für jede Überweisung und hängt nicht an Wero.
+ * Zahlungsdaten (Wero, IBAN …) stehen nie in der Mail, nur in der App. Der
+ * Verwendungszweck ist ein Vorschlag für jede Überweisung.
  *
- * ⚠️ Escaping: Bezeichnung, Kategorie, Törnname, Wero-ID und alle Namen sind
+ * ⚠️ Escaping: Bezeichnung, Kategorie, Törnname und alle Namen sind
  * frei editierbar → im HTML IMMER escapeHtml. Text-Variante bleibt roh.
  */
 
@@ -76,7 +74,6 @@ export interface ItemAnnounceCrewParams {
   pending?: number;
   /** Formatierte Crewfrist (toCrewDueDate inkl. Puffer/Clamp) oder null = „Frist folgt". */
   crewDue: string | null;
-  weroId: string | null;
   appUrl: string;
 }
 
@@ -115,7 +112,7 @@ export function renderItemAnnounceCrewMail(p: ItemAnnounceCrewParams): { html: s
   // „So geht's" nur, wenn noch etwas offen ist (Grill-Fund P2-1).
   const how: Block | null = settled
     ? null
-    : howToPayBlock({ payeeName: p.payeeName, weroId: p.weroId, purpose: `${p.item.label} ${p.tripName}` });
+    : howToPayBlock({ payeeName: p.payeeName, purpose: `${p.item.label} ${p.tripName}` });
 
   return renderPaymentMail({
     subject,
@@ -215,7 +212,6 @@ export interface PlanAnnounceCrewParams {
   tripType: TripType;
   total: number;
   tranches: PlanCrewTranche[];
-  weroId: string | null;
   appUrl: string;
 }
 
@@ -272,7 +268,7 @@ export function renderPlanAnnounceCrewMail(p: PlanAnnounceCrewParams): { html: s
   // „So geht's" nur, wenn noch etwas offen ist (Grill-Fund P2-1).
   const how: Block | null = settled
     ? null
-    : howToPayBlock({ payeeName: p.advancerName, weroId: p.weroId, purpose: `Anzahlung ${p.tripName}` });
+    : howToPayBlock({ payeeName: p.advancerName, purpose: `Anzahlung ${p.tripName}` });
 
   return renderPaymentMail({
     subject,

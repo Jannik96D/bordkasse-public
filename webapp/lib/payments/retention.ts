@@ -1,5 +1,6 @@
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { prepaymentDues } from "./prepayment";
 import { openDebts } from "./release";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -13,10 +14,13 @@ const HOUR = 3_600_000;
 export const IDLE_HOURS = 47;
 /** Spätestens dann, auch wenn jemand nie zahlt. Neu freigeben geht jederzeit. */
 export const MAX_DAYS = 90;
+/** Vor dem Törn eingetragene Daten: Anzahlungen laufen oft über Monate. */
+export const PREPAYMENT_DAYS_AFTER_TRIP = 30;
 
 interface Row {
   trip_id: string;
   person_id: string;
+  purpose: "settlement" | "prepayment";
   updated_at: string;
   idle_since: string | null;
 }
@@ -39,7 +43,7 @@ export async function cleanupPaymentDetails(
   try {
     const { data, error } = await supabase
       .from("trip_payment_details")
-      .select("trip_id, person_id, updated_at, idle_since");
+      .select("trip_id, person_id, purpose, updated_at, idle_since");
     if (error) throw new Error(error.message);
     rows = (data ?? []) as Row[];
   } catch (e) {
@@ -59,8 +63,16 @@ export async function cleanupPaymentDetails(
 }
 
 async function isDue(supabase: Admin, row: Row, nowMs: number): Promise<boolean> {
-  if (nowMs - Date.parse(row.updated_at) >= MAX_DAYS * 24 * HOUR) return true;
-  const open = (await openDebts(supabase, row.trip_id)).some((d) => d.to_person_id === row.person_id);
+  let open: boolean;
+  if (row.purpose === "prepayment") {
+    const all = await prepaymentDues(supabase, row.trip_id);
+    if (!all) return true;
+    if (nowMs >= Date.parse(`${all.endDate}T00:00:00Z`) + PREPAYMENT_DAYS_AFTER_TRIP * 24 * HOUR) return true;
+    open = all.dues.some((d) => d.to === row.person_id);
+  } else {
+    if (nowMs - Date.parse(row.updated_at) >= MAX_DAYS * 24 * HOUR) return true;
+    open = (await openDebts(supabase, row.trip_id)).some((d) => d.to_person_id === row.person_id);
+  }
   if (!open && row.idle_since) return nowMs - Date.parse(row.idle_since) >= IDLE_HOURS * HOUR;
   const idle_since = open ? null : new Date(nowMs).toISOString();
   if (idle_since !== row.idle_since) {
@@ -69,6 +81,7 @@ async function isDue(supabase: Admin, row: Row, nowMs: number): Promise<boolean>
       .update({ idle_since })
       .eq("trip_id", row.trip_id)
       .eq("person_id", row.person_id)
+      .eq("purpose", row.purpose)
       .eq("updated_at", row.updated_at);
     if (error) throw new Error(error.message);
   }
@@ -81,6 +94,7 @@ async function remove(supabase: Admin, row: Row): Promise<number> {
     .delete()
     .eq("trip_id", row.trip_id)
     .eq("person_id", row.person_id)
+    .eq("purpose", row.purpose)
     // Inzwischen neu freigegeben? Dann nicht anfassen.
     .eq("updated_at", row.updated_at)
     .select("person_id");

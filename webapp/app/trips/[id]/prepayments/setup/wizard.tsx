@@ -61,7 +61,6 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
     plan && plan.total_amount > 0 ? formatAmount(plan.total_amount) : "",
   );
   const [advancerId, setAdvancerId] = useState<string>(plan?.advancer_person_id ?? "");
-  const [weroId, setWeroId] = useState(plan?.wero_id ?? "");
   const [whatsappTemplate, setWhatsappTemplate] = useState(plan?.whatsapp_template ?? defaultWhatsappTemplate(vocab));
 
   // Cabin-Drafts: neue Kojen bekommen client-seitig eine UUID, damit der
@@ -145,7 +144,6 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
       split_method: splitMethod,
       total_amount: totalAmountNum,
       advancer_person_id: advancerId || null,
-      wero_id: weroId || "",
       whatsapp_template: whatsappTemplate || "",
       cabin_types: splitMethod === "kojen"
         ? cabinDrafts.map((c, i) => ({
@@ -502,15 +500,10 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
             </select>
           </label>
 
-          <label className="block text-sm">
-            <span className="text-ink-soft">Wero der vorstreckenden Person: Handynummer oder E-Mail-Adresse (optional)</span>
-            <input
-              value={weroId}
-              onChange={(e) => setWeroId(e.target.value)}
-              placeholder="z. B. +49 151 … oder name@example.com"
-              className="mt-1 w-full rounded-md border border-rule px-3 py-2"
-            />
-          </label>
+          <p className="text-sm text-ink-soft">
+            Wohin das Geld gehen soll (Wero, IBAN oder PayPal), trägt die vorstreckende Person selbst unter
+            „Anzahlungen“ ein. Sehen kann es nur, wer noch einen Anteil schuldet.
+          </p>
 
           <details className="text-sm">
             <summary className="cursor-pointer text-ink-soft">WhatsApp-Vorlage</summary>
@@ -524,7 +517,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
               Platzhalter: {`{{name}}, {{tranche_label}}, {{trip_name}}, {{amount}}, {{due_date}}, {{wero_link_or_id}}`}
               <InfoTooltip
                 label="Hinweis zum Wero-Platzhalter"
-                text="Für {{wero_link_or_id}} setzt die App die Handynummer oder E-Mail-Adresse ein, die oben bei Wero eingetragen ist."
+                text="{{wero_link_or_id}} wird zu „steht in der App“: Zahlungsdaten gehören nicht in einen Chat."
               />
             </p>
           </details>

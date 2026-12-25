@@ -53,7 +53,7 @@ prepayment_plan
   total_amount       NUMERIC(10,2)  -- Gesamt-Anzahlungssumme (z.B. Yacht-Charter-Preis)
   advancer_person_id UUID NULL REFERENCES persons(id) ON DELETE SET NULL
                                     -- Wer streckt vor? NULL = Trip-Skipper als Fallback. (Migration 0024)
-  wero_id            TEXT           -- Wero-Kontakt der vorstreckenden Person (Handynummer/E-Mail; eine „Wero-ID“ gibt es nicht), optional pro Trip
+  wero_id            TEXT           -- seit 0069 unbenutzt und immer NULL, siehe „Zahlungsdaten“
   whatsapp_template  TEXT           -- Editierbare Vorlage mit Platzhaltern
 
 -- Nur wenn split_method = 'kojen': Kojentypen mit Preis pro Person
@@ -1170,9 +1170,9 @@ Alle Mails laufen über `mail-shell.ts`, Pushes gehen **additiv nach** der Mail
 - **Aktor bekommt nie etwas** über die eigene Aktion; jede Person höchstens eine Mail pro Ereignis.
 - **Erst die Aktion, dann die Mail.** Die Versand-Helfer werfen nie; ein Mail-/DB-Fehler beim Versand ändert das Ergebnis der Action nicht (nur Zählung `{sent, failed, skipped}` im Serverlog, ohne Adressen/Namen). Duplikat-Retrys (`idempotency_key`) verschicken nichts.
 - **Archivierte Törns** verschicken nichts (die auslösenden Actions sind ohnehin per `assertTripNotArchived` gesperrt).
-- **Escaping:** Bezeichnung, Kategorie, Törnname, Notiz, Wero-Kontakt und alle Namen gehen im HTML durch `escapeHtml`.
+- **Escaping:** Bezeichnung, Kategorie, Törnname, Notiz und alle Namen gehen im HTML durch `escapeHtml`.
 - **Reise-Typ:** Wortlaut über `tripVocab` (Urlaubskasse/Reise/Reisegruppe bei „Andere Reise").
-- **Wero-Regel (Entscheidung Nutzer):** Ohne Wero-Kontakt (leer/nur Whitespace, `normalizeWeroId`) erwähnt eine Mail Wero mit keinem Wort — kein Block, kein Hinweistext. Der Verwendungszweck ist ein neutraler Vorschlag für jede Überweisung und steht deshalb auch ohne Wero da. Posten haben keine eigene Wero-Kontakt: die des Anzahlungsplans gehört der vorstreckenden Person und wird in Posten-Mails **nur** genannt, wenn diese Person auch den Posten empfängt (`weroIdForItem`) — sonst ginge das Geld per Wero an die falsche Person. Gilt auch rückwirkend für die bestehende Erinnerungsmail (`prepayment-reminder-template.ts`).
+- **Zahlungsdaten:** stehen in keiner Mail und keinem WhatsApp-Text. Dort steht nur „steht in der App unter ‚Anzahlungen‘“ und der Verwendungszweck.
 
 | Ereignis | Mail an | Variante |
 |---|---|---|
@@ -1190,7 +1190,7 @@ Alle Mails laufen über `mail-shell.ts`, Pushes gehen **additiv nach** der Mail
 
 **Empfänger ohne E-Mail (Ghost):** bei einer Posten-Selbstmeldung gehen Skipper und Co-Skipper (ohne Aktor/Empfänger) stellvertretend eine Mail („… an Ben gezahlt … stellvertretend, weil Ben keine E-Mail-Adresse hinterlegt hat"); sie dürfen die Meldung bestätigen. Versand mit knappen SMTP-Timeouts (10 s/15 s), weil er synchron am Ende der Action läuft.
 
-**Inhalt Crew-Mail:** wofür (Kategorie + Bezeichnung bzw. Anzahlungsplan), der eigene Betrag (beim Plan: jede Rate mit Betrag = Soll × % / 100 und Crewfrist), bis wann (**Crewfrist** = Fälligkeit − 3 Tage über `toCrewDueDate` inkl. Clamp; Posten ohne Fälligkeit: „Eine Frist ist noch nicht festgelegt — sie folgt."), an wen (Anzeigename), Zahlungshinweis (Wero nur mit ID), Link auf `/trips/{id}/prepayments`.
+**Inhalt Crew-Mail:** wofür (Kategorie + Bezeichnung bzw. Anzahlungsplan), der eigene Betrag (beim Plan: jede Rate mit Betrag = Soll × % / 100 und Crewfrist), bis wann (**Crewfrist** = Fälligkeit − 3 Tage über `toCrewDueDate` inkl. Clamp; Posten ohne Fälligkeit: „Eine Frist ist noch nicht festgelegt — sie folgt."), an wen (Anzeigename), Zahlungshinweis (Verweis auf die App), Link auf `/trips/{id}/prepayments`.
 
 **„Genau einmal" für den Anzahlungsplan:** Migration 0062 legt `prepayment_plan.crew_notified_at` an. Nach jedem erfolgreichen `saveTranches` prüft `notifyPlanCreatedOnce` zuerst, (a) dass DIESER Request die ersten Tranchen des Plans angelegt hat (`firstSetup` — vorher gab es keine; schließt auch das Deploy-Fenster „Migration vor App, alter Code legt Tranchen an" aus, in dem das Flag NULL bliebe) und (b) dass die gespeicherten Tranchen zusammen 100 % ergeben (`saveTranches` prüft seine Einzel-Writes nicht — ein teilweise gescheitertes Speichern soll das Flag nicht mit einer unvollständigen Mail verbrauchen), und beansprucht dann atomar `UPDATE … SET crew_notified_at = now() WHERE trip_id = … AND crew_notified_at IS NULL RETURNING`. Nur der Request, der die Zeile trifft, verschickt — Doppelklick, Netzwerk-Retry und jedes spätere Speichern im Wizard verschicken nichts. Bewusst **claim-first** (anders als das Reminder-Log, das „Mail zuerst" schreibt): ein doppelter Versand an die ganze Crew wäre schlimmer als ein verpasster, und für Letzteres gibt es den Knopf. Bestandspläne mit Tranchen wurden per Backfill als „informiert" markiert. Erkennung über eine Spalte statt über Audit-Log/Tranchen-Zählung, weil nur ein atomares Flag das Race zweier paralleler Requests schließt.
 
@@ -1202,7 +1202,7 @@ Alle Mails laufen über `mail-shell.ts`, Pushes gehen **additiv nach** der Mail
 
 **Bekannte Grenzen:** der Versand läuft synchron am Ende der Action (`saveItem`, `saveTranches`, Zahlungs-Actions) — bei langsamem Mailserver wartet der Nutzer bis zu den SMTP-Timeouts (10 s/15 s), auch wenn das Speichern schon fertig ist (reine UX, kein Datenproblem; ein asynchroner Versand ist bewusst nicht gebaut). `saveTranches` lehnt einen Lesefehler der bestehenden Tranchen jetzt ab (vorher: alles als Neuanlage), der Wizard sperrt „Fertig stellen" synchron gegen Doppelklick.
 
-Tests: `__tests__/prepayment-notifications.test.ts` (mutationsgeprüft: Empfänger-/Aktor-Ausschluss, Wero mit/ohne/Whitespace, Escaping, Frist mit Puffer/Clamp/ohne Fälligkeit, einmaliger Versand, Knopf-Berechtigung/Archiv, Mailfehler kippt nichts, fehlende Migration, Reise-Typ „other"), pgTAP `prepayment_crew_notified_test.sql`.
+Tests: `__tests__/prepayment-notifications.test.ts` (mutationsgeprüft: Empfänger-/Aktor-Ausschluss, Escaping, Frist mit Puffer/Clamp/ohne Fälligkeit, einmaliger Versand, Knopf-Berechtigung/Archiv, Mailfehler kippt nichts, fehlende Migration, Reise-Typ „other"), pgTAP `prepayment_crew_notified_test.sql`.
 
 ## Mail-Templates + WhatsApp-Texte
 
@@ -1215,8 +1215,7 @@ Alle Mails nutzen [`lib/email/mail-shell.ts`](../webapp/lib/email/mail-shell.ts)
 Pro Person-Zeile in der Matrix ein Knopf 🔔, plus Auto-Versand vom Cron innerhalb der letzten 3 Tage vor Crew-Fälligkeit. Crew mit pending Selbstmeldung wird automatisch übersprungen. Inhalt:
 - Anrede mit Display-Name
 - Liste der offenen Tranchen mit Soll-Betrag und Crew-Fälligkeitsdatum (= Charterfrist minus 3 Tage)
-- Dynamischer Wero-Hinweis: „Bitte schicke **{Vorstrecker}** per Wero die fällige Anzahlung." mit Wero-Kontakt + Verwendungszweck als Pille. **Kein Klick-Link** — Wero hat keine offene API. Falls keine Wero-Kontakt gepflegt (leer/Whitespace): „Frag {Vorstrecker} nach den Zahlungsdetails." — **ohne** jede Erwähnung von Wero (Wero-Regel, PR6).
-- Hint-Block am Mail-Ende erklärt die Wero-Limitation — nur, wenn eine Wero-Kontakt hinterlegt ist
+- „So geht's“: Verweis auf die App und Verwendungszweck, keine Zahlungsdaten
 - Link zur Bordkasse (`/trips/{id}/prepayments`)
 
 Voraussetzung: Crewmitglied hat E-Mail-Adresse. Sonst ist der 🔔-Button deaktiviert mit Tooltip „E-Mail fehlt".
@@ -1260,7 +1259,7 @@ für unseren Törn {{trip_name}}:
 
   Betrag: {{amount}} €
   Fällig: {{due_date}}
-  Wero:   {{wero_link_or_id}}
+  Wohin:  steht in der App unter „Anzahlungen“
   Verwendungszweck: Anzahlung {{trip_name}} {{tranche_label}}
 
 Danke! 🙏 ⛵
@@ -1272,14 +1271,18 @@ Platzhalter werden zur Render-Zeit ersetzt. Modal hat „In Zwischenablage kopie
 
 Über der Matrix ein Button **„Sammelnachricht für alle Offenen erzeugen"**. Öffnet Modal mit einem Block pro Person mit offenem/teilweisem Status — als ein zusammenhängender Text, den der Skipper in eine WhatsApp-Gruppe einfügen kann. Personen ohne offene Posten werden ausgelassen.
 
-## Wero-Integration
+## Zahlungsdaten (Wero, IBAN, PayPal)
 
-- **Profil-Feld:** `prepayment_plan.wero_id` pro Trip (Mobilnummer oder E-Mail des Vorstrecker-Wero-Accounts, **nicht zwingend Skipper**). Wird im Wizard eingegeben.
-- **Tranche-Feld:** `prepayment_tranches.wero_request_link` — Spalte existiert noch im Schema, ist aber aus der UI entfernt (Wero-Link-Eingabe im Wizard fehlt, In-App- und Mail-Buttons rendern keinen Link mehr). Hintergrund: Wero hat **keine öffentliche API** für Klick-Links, die wir zuverlässig generieren könnten; vom Nutzer eingegebene Links funktionieren in der Praxis nicht.
-- **Crew-Sicht:** statt eines Klick-Buttons zeigt die App eine Wero-Pille mit Wero-Kontakt + Verwendungszweck — die Crew kopiert das manuell in ihre Wero-App.
-- **Mail-Hinweis dynamisch:** „Bitte schicke **{Vorstrecker}** per Wero die fällige Anzahlung." Wero-Kontakt + Verwendungszweck als Pille. Bei fehlender Wero-Kontakt: „Frag {Vorstrecker} nach den Zahlungsdetails." — die Mail erwähnt Wero dann gar nicht (PR6, siehe „Benachrichtigungen"). Posten-Mails nennen die Wero-Kontakt nur, wenn die vorstreckende Person auch den Posten empfängt.
-- **WhatsApp-Texte** (`lib/prepayments/whatsapp.ts`) folgen derselben Regel: ohne Wero-Kontakt/-Link entfällt eine Zeile, die nur „Wero: {{wero_link_or_id}}" enthält (Default-Vorlage oder unverändert übernommen), sonst wird der Platzhalter leer ersetzt (früher „—").
-- **Kein IBAN-Fallback:** explizite Entscheidung. Crew ohne Wero muss sich beim Vorstrecker melden.
+Vorgabe des Nutzers: sehen darf sie nur die Person selbst und wer ihr Geld schicken muss. Bis 0069 lag der Wero-Kontakt im Klartext in `prepayment_plan.wero_id`, lesbar für die ganze Crew und in jeder Mail.
+
+- **Speicher:** `trip_payment_details` mit `purpose = 'prepayment'`, verschlüsselt, kein Direktzugriff für Eingeloggte (`lib/payments/prepayment.ts`). Die Freigabe nach der Abrechnung ist eine eigene Zeile (`'settlement'`) mit eigenem Verschlüsselungskontext.
+- **Eintragen:** nur, wer selbst vorstreckt (Plan: `advancer_person_id`, sonst Original-Skipper; weitere Zahlung: `payee_person_id`), auf der Seite „Anzahlungen“. Der Skipper kann nichts für andere eintragen, sonst ließe sich das Geld umleiten.
+- **Sehen:** Mitglieder mit offenem Anteil, geprüft bei jedem Aufklappen (`loadPrepaymentInfo` → `prepaymentInfoFor`). Skipper und Admin ohne eigenen offenen Anteil nicht. Keine Freigabe mit Namen: einen Anteil kann sich kein Crewmitglied selbst anlegen. ⚠️ Grenze: Skipper und Admin legen Anteile fest und können sich damit selbst einen geben.
+- **Betrag:** beim Plan die früheste offene Rate aus `netPersonRates`, sonst der offene Rest.
+- **Löschen:** etwa zwei Tage, nachdem nichts mehr offen ist, spätestens 30 Tage nach Törnende; dazu selbst, bei Austritt, Konto- und Törnlöschung (`lib/payments/retention.ts`).
+- **Nicht doppelt tippen:** das Freigabeformular nach der Abrechnung übernimmt die Angaben, solange sie noch gespeichert sind (`loadOwnPaymentDetails`).
+- **0069 leert `wero_id`.** SQL kann nicht verschlüsseln, der Schlüssel liegt nur in der App: vorhandene Kontakte werden einmal neu eingetragen.
+- `prepayment_tranches.wero_request_link` ist unbenutzt. Wero hat keine öffentliche Schnittstelle für Zahlungslinks.
 
 ## Sichtbarkeit
 

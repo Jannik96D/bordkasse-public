@@ -78,28 +78,6 @@ export function itemNoticeRecipients(args: {
   return out;
 }
 
-/** Leere bzw. nur aus Leerzeichen bestehende Wero-ID → null. */
-export function normalizeWeroId(raw: string | null | undefined): string | null {
-  const v = (raw ?? "").trim();
-  return v === "" ? null : v;
-}
-
-/**
- * Wero-ID für eine Posten-Mail. Posten haben keine eigene Wero-ID; die des
- * Anzahlungsplans gehört der vorstreckenden Person. Sie wird NUR genannt,
- * wenn genau diese Person auch den Posten empfängt — sonst landete das Geld
- * per Wero bei der falschen Person. Keine (passende) ID → null → die Mail
- * erwähnt Wero überhaupt nicht.
- */
-export function weroIdForItem(args: {
-  planWeroId: string | null | undefined;
-  advancerId: string | null;
-  payeeId: string;
-}): string | null {
-  if (!args.advancerId || args.advancerId !== args.payeeId) return null;
-  return normalizeWeroId(args.planWeroId);
-}
-
 /**
  * Crewfrist für die Mail: Fälligkeit beim Anbieter minus 3 Tage Puffer
  * (inkl. Clamp aus toCrewDueDate), deutsch formatiert. Ohne Fälligkeit → null

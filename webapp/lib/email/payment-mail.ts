@@ -27,15 +27,14 @@
  * Zahlungsweg steht im Block „So geht's". Status-Wörter überall gleich:
  * „gemeldet – wartet auf Bestätigung", „bestätigt", „abgelehnt".
  *
- * WERO-REGEL: ohne Wero-ID (null/leer/Whitespace) erwähnt keine Mail Wero.
+ * ZAHLUNGSDATEN stehen nie in einer Mail, nur in der App (howToPayBlock).
  *
- * ⚠️ Escaping: Bezeichnungen, Namen, Törnname, Notiz, Wero-ID sind frei
+ * ⚠️ Escaping: Bezeichnungen, Namen, Törnname, Notiz sind frei
  * editierbar → im HTML IMMER escapeHtml (die Fakten tragen `html` und `text`
  * getrennt; `html` MUSS der Aufrufer escapen, `text` bleibt roh).
  */
 
 import { renderMailShell, renderActionButton, renderHintBlock, escapeHtml, fmtEuro } from "./mail-shell";
-import { normalizeWeroId } from "@/lib/prepayments/notify";
 import { NO_DUE_TEXT, PAYMENT_STATUS, cleanLine } from "@/lib/prepayments/payment-words";
 
 /** CTA-Text aller Zahlungs-Mails. */
@@ -219,46 +218,24 @@ export function noteCard(html: string, text: string): Block {
 }
 
 /**
- * „So geht's": wohin und wie überweisen. Mit Wero-Kontakt (Handynummer/E-Mail) + Verwendungszweck;
- * ohne (null/leer/Whitespace): neutraler Hinweis OHNE jede Wero-Erwähnung.
+ * „So geht's". Zahlungsdaten stehen bewusst NIE in einer Mail: sie bleiben in
+ * der App, sichtbar nur für Personen mit offenem Anteil (lib/payments/prepayment.ts).
  */
-export function howToPayBlock(args: { payeeName: string; weroId: string | null | undefined; purpose: string }): Block {
+export function howToPayBlock(args: { payeeName: string; purpose: string }): Block {
   const n = escapeHtml(args.payeeName);
-  const weroId = normalizeWeroId(args.weroId);
-  if (weroId) {
-    return {
-      html: `
-            <tr>
-              <td style="padding:16px 32px 0 32px;">
-                <p style="margin:0 0 6px 0;font-size:14px;font-weight:600;color:#114884;">So geht's</p>
-                <p style="margin:0 0 8px 0;font-size:14px;line-height:1.55;color:#1A2533;">
-                  Bitte schicke <strong>${n}</strong> deinen Anteil per Wero.
-                </p>
-                <p style="margin:0;padding:10px 14px;${PILL}">
-                  <strong>Wero-Kontakt von ${n}:</strong> ${escapeHtml(weroId)}<br/>
-                  <span style="color:#587EA8;">Verwendungszweck: ${escapeHtml(args.purpose)}</span>
-                </p>
-              </td>
-            </tr>`,
-      text: `So geht's:
-Bitte schicke ${args.payeeName} deinen Anteil per Wero.
-Wero-Kontakt von ${args.payeeName}: ${weroId}
-Verwendungszweck: ${args.purpose}`,
-    };
-  }
   return {
     html: `
             <tr>
               <td style="padding:16px 32px 0 32px;">
                 <p style="margin:0 0 6px 0;font-size:14px;font-weight:600;color:#114884;">So geht's</p>
                 <p style="margin:0;padding:10px 14px;${PILL}">
-                  Bitte überweise deinen Anteil an <strong>${n}</strong> — frag ${n} nach den Zahlungsdetails.<br/>
+                  Bitte schicke deinen Anteil an <strong>${n}</strong>. Wohin genau, steht in der App unter „Anzahlungen“. Fehlt es dort noch, frag ${n} direkt.<br/>
                   <span style="color:#587EA8;">Verwendungszweck: ${escapeHtml(args.purpose)}</span>
                 </p>
               </td>
             </tr>`,
     text: `So geht's:
-Bitte überweise deinen Anteil an ${args.payeeName} — frag ${args.payeeName} nach den Zahlungsdetails.
+Bitte schicke deinen Anteil an ${args.payeeName}. Wohin genau, steht in der App unter „Anzahlungen“. Fehlt es dort noch, frag ${args.payeeName} direkt.
 Verwendungszweck: ${args.purpose}`,
   };
 }
