@@ -571,7 +571,7 @@ const features: Feature[] = [
           Crewliste, Buchungen mit Personenbezug, Gutschriften und
           Änderungshistorie. Bleibt etwas offen, löscht sie spätestens rund
           3 Monate nach dem Törn oder der Abrechnung. Der Skipper bekommt
-          vorher eine Mail mit dem letzten Stand. Was bleibt,
+          vorher eine Mail mit den nicht abgehakten Zahlungen. Was bleibt,
           ist eine anonymisierte Statistik ohne Personenbezug. Die Details
           stehen in der{" "}
           <Link href="/datenschutz" className="underline">

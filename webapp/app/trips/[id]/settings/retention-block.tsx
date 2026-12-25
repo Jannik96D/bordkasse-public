@@ -80,7 +80,7 @@ export function RetentionBlock({ tripId, canForce }: { tripId: string; canForce:
       <p className="text-xs text-ink-soft">
         Personenbezogene Daten (Buchungen, {vocab.crew}, Schulden) werden 30 Tage nach {vocab.tripEnd} automatisch gelöscht, vorausgesetzt
         die Abrechnung wurde verschickt und alle Zahlungen sind erledigt. Sonst löscht die App sie 3 Monate nach dem Ende
-        oder dem Versand der Abrechnung und schickt der Leitung vorher eine Mail mit dem letzten Stand. Aggregierte Statistik (Kategorie + Tag) bleibt
+        oder dem Versand der Abrechnung und schickt der Leitung vorher eine Mail mit den nicht abgehakten Zahlungen. Aggregierte Statistik (Kategorie + Tag) bleibt
         anonymisiert erhalten. Falls die Automatik mal nicht greift, kannst du den Vorgang hier manuell anstoßen.
       </p>
       <button
