@@ -25,6 +25,8 @@ export interface Member {
   effectiveFrom: string; // ISO date YYYY-MM-DD
   effectiveTo: string;
   days: number;
+  /** Zahlt die Anzahlung mit (`trip_members.in_prepayment`). Fehlt = ja. */
+  inPrepayment?: boolean;
 }
 
 export interface Transaction {
@@ -40,6 +42,8 @@ export interface Transaction {
   // expense:
   paidBy?: string;
   splitType?: SplitType;
+  /** Anbieter-Überweisung zu einer Anzahlungsrate (`tranche_id`). */
+  trancheId?: string | null;
   participants?: string[]; // für split_type='individual'
   /** Per-Person-Beträge für split_type='per_person'. Personen ohne Eintrag oder mit Betrag 0 sind nicht beteiligt. */
   participantAmounts?: Array<{ personId: string; amount: number }>;

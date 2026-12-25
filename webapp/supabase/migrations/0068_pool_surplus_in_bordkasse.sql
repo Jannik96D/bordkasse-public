@@ -159,14 +159,10 @@ END $$;
 
 ALTER TABLE settled_debts DROP CONSTRAINT IF EXISTS settled_debts_unique;
 
--- Mehrbeträge: Wer netto mehr in die Anzahlung oder in eine weitere Zahlung
--- (Flüge usw.) gezahlt hat als den eigenen Anteil, bekommt den Überschuss in
--- der Bordkasse gut; schuldig ist, wer das Geld erhalten hat (credit_to der
--- letzten Zahlung bzw. die vorstreckende Person der weiteren Zahlung). Eine
--- Rückzahlung mit Rate wird abgezogen. Ohne Soll-Zeile kein Überschuss: nach
--- Kontolöschung oder während „Speichern" fehlen Zeilen, das darf keine
--- Schulden erzeugen. Bis 5 ct sind Rundung.
-CREATE OR REPLACE VIEW v_surplus AS
+-- Anzahlungs-Gutschriften mit der Unterscheidung Einzahlung/Rückzahlung. Eigene
+-- View, damit v_surplus und die Pool-Salden der App (getPrepaymentPoolBalances,
+-- Sperre der Sofort-Löschung) dieselbe Regel nutzen.
+CREATE OR REPLACE VIEW v_pool_credits AS
 WITH pool_all AS (
   SELECT *
   FROM transactions
@@ -187,8 +183,8 @@ pool_holder AS (
 pool_self AS (
   SELECT DISTINCT trip_id, credit_from AS person_id FROM pool_all WHERE credit_from = credit_to
 ),
-pool_tx AS (
-  SELECT t.*,
+classified AS (
+  SELECT t.trip_id, t.id AS transaction_id, t.credit_from, t.credit_to, t.amount, t.date, t.created_at,
          CASE
            WHEN t.credit_from IS NOT DISTINCT FROM t.credit_to THEN FALSE
            WHEN t.credit_from = h.person_id AND NOT EXISTS (
@@ -207,13 +203,28 @@ pool_tx AS (
          END AS is_refund
   FROM pool_all t
   LEFT JOIN pool_holder h ON h.trip_id = t.trip_id
-),
-pool_paid AS (
+)
+SELECT trip_id, transaction_id, credit_from, credit_to, amount, date, created_at, is_refund
+FROM classified;
+
+ALTER VIEW v_pool_credits SET (security_invoker = on);
+REVOKE SELECT ON v_pool_credits FROM anon;
+GRANT SELECT ON v_pool_credits TO authenticated, service_role;
+
+-- Mehrbeträge: Wer netto mehr in die Anzahlung oder in eine weitere Zahlung
+-- (Flüge usw.) gezahlt hat als den eigenen Anteil, bekommt den Überschuss in
+-- der Bordkasse gut; schuldig ist, wer das Geld erhalten hat (credit_to der
+-- letzten Zahlung bzw. die vorstreckende Person der weiteren Zahlung). Eine
+-- Rückzahlung mit Rate wird abgezogen. Ohne Soll-Zeile kein Überschuss: nach
+-- Kontolöschung oder während „Speichern" fehlen Zeilen, das darf keine
+-- Schulden erzeugen. Bis 5 ct sind Rundung.
+CREATE OR REPLACE VIEW v_surplus AS
+WITH pool_paid AS (
   SELECT trip_id,
          credit_from AS person_id,
          SUM(amount) AS paid,
          (array_agg(credit_to ORDER BY date DESC, created_at DESC))[1] AS receiver_id
-  FROM pool_tx
+  FROM v_pool_credits
   WHERE is_refund IS NOT TRUE
   GROUP BY trip_id, credit_from
 ),
@@ -229,7 +240,7 @@ plan_surplus AS (
     ON o.trip_id = p.trip_id AND o.person_id = p.person_id
   LEFT JOIN LATERAL (
     SELECT SUM(x.amount) AS refunded
-    FROM pool_tx x
+    FROM v_pool_credits x
     WHERE x.trip_id = p.trip_id
       AND x.credit_to = p.person_id
       AND x.is_refund

@@ -1,6 +1,6 @@
 -- pgTAP zu 0068: Überschuss aus der Anzahlung landet in der Bordkasse.
 BEGIN;
-SELECT plan(16);
+SELECT plan(18);
 
 INSERT INTO persons(id, display_name) VALUES ('63630000-0000-4000-8000-000000000001', 'Vor'), ('63630000-0000-4000-8000-000000000002', 'Alt'), ('63630000-0000-4000-8000-000000000003', 'Neu');
 INSERT INTO trips(id, name, start_date, end_date, skipper_id)
@@ -99,6 +99,11 @@ INSERT INTO transactions(trip_id, type, date, description, amount, credit_from, 
 SELECT is_empty(
   $$SELECT person_id FROM v_surplus WHERE trip_id = '63630000-0000-4000-8000-000000000010'$$,
   'Alles zurückgezahlt: kein Mehrbetrag, auch nicht bei der vorstreckenden Person');
+
+SELECT is((SELECT count(*) FROM v_pool_credits
+            WHERE trip_id = '63630000-0000-4000-8000-000000000010' AND is_refund), 2::bigint,
+  'v_pool_credits markiert genau die beiden Rückzahlungen');
+SELECT ok(NOT has_table_privilege('anon', 'v_pool_credits', 'SELECT'), 'anon liest v_pool_credits nicht');
 
 -- Einzahlung nach der Rückzahlung neu erfasst (später datiert): Richtung bleibt.
 UPDATE transactions SET date = '2026-03-09'

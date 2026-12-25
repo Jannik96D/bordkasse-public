@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { getTrip, getTripMembers, getCategories } from "@/lib/queries/trips";
-import { getTranches, getPlan, getPrepaymentNavState } from "@/lib/queries/prepayments";
+import { getTranches, getPlan, getPlanExclusions, getPrepaymentNavState } from "@/lib/queries/prepayments";
 import { tripVocab } from "@/lib/trip-vocab";
 import { round2 } from "@/lib/utils";
 import { getCurrencyOptions } from "@/lib/rates/currency-options";
@@ -54,12 +54,14 @@ export default async function NewTransactionPage({
     );
   }
 
+  const notInPrepayment = new Set(await getPlanExclusions(id));
   const mappedMembers = members.map((m) => ({
     person_id: m.person_id,
     display_name: m.display_name,
     on_board_from: m.on_board_from,
     on_board_to: m.on_board_to,
     is_alcoholic_effective: m.is_alcoholic_effective,
+    in_prepayment: !notInPrepayment.has(m.person_id),
   }));
   const mappedCategories = categories.map((c) => ({ id: c.id, name: c.name, icon: c.icon }));
   // Fremdwährungen (Migration 0041): Kurse live/offline vorbefüllen, falls der

@@ -367,7 +367,10 @@ function ExpenseForm({
     [categories],
   );
   const trancheAutofillRef = useRef<TrancheAutofillState | null>(null);
+  // Für die Vorschau: Raten-Ausgaben tragen nur Personen mit Anzahlung (0068).
+  const [selectedTrancheId, setSelectedTrancheId] = useState<string | null>(initial?.trancheId ?? null);
   const handleTrancheSelect = (tranche: TrancheOption | null) => {
+    setSelectedTrancheId(tranche?.id ?? null);
     const result = computeTrancheAutofill({
       tranche: tranche ? { ...tranche, categoryId: yachtCategoryId } : null,
       current: { amount, description, categoryId },
@@ -465,6 +468,7 @@ function ExpenseForm({
         effectiveFrom,
         effectiveTo,
         days: daysBetween(effectiveFrom, effectiveTo),
+        inPrepayment: m.in_prepayment,
       };
     });
 
@@ -477,6 +481,7 @@ function ExpenseForm({
       tipAmount: tip,
       tipDistribution,
       splitType,
+      trancheId: selectedTrancheId,
       participants: Array.from(participantIds),
       participantAmounts: perPersonAmounts
         .filter((p) => p.amount > 0)
@@ -500,6 +505,7 @@ function ExpenseForm({
     tipAmount,
     tipDistribution,
     splitType,
+    selectedTrancheId,
     participantIds,
     perPersonAmounts,
     date,

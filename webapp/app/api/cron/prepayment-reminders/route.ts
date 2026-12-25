@@ -177,7 +177,7 @@ async function runTrancheReminders(supabase: SupabaseAdmin, todayIso: string): P
   const loadErr = allTranchesErr ?? obligationsErr ?? paymentsErr ?? pendingErr ?? logRowsErr;
   if (loadErr) {
     console.error("[bordkasse:cron] tranche data query failed:", loadErr.message);
-    return { error: loadErr.message };
+    return { error: "Tranchen-Daten konnten nicht geladen werden" };
   }
 
   const tripById = new Map(

@@ -378,8 +378,11 @@ erfasst eine Gutschrift (mit oder ohne Rate). `v_balances` bleibt unverändert,
 weitere Zahlungen folgen derselben Regel (unten).
 
 Als Rückzahlung gilt eine Gutschrift mit Rate von der vorstreckenden Person
-an jemand anderen. Sie zählt nicht als ihre Einzahlung. Bekannte Grenze: die
-raten- und kojenweise Anzeige zieht Rückzahlungen nicht ab.
+an jemand anderen. Sie zählt nicht als ihre Einzahlung. Die Unterscheidung
+trifft allein die View `v_pool_credits`; `v_surplus` und die Pool-Salden
+(`getPrepaymentPoolBalances`: Bilanz-Seite, Fortschritt, Sperre der
+Sofort-Löschung) bauen darauf auf. Bekannte Grenze: die raten- und kojenweise
+Anzeige zieht Rückzahlungen nicht ab.
 
 **Rundung:** Die letzte Rate ist Anteil minus die übrigen Raten.
 
@@ -416,10 +419,9 @@ teilnimmt (z. B. bucht jemand den Flug selbst). Nur sie bekommen ein Soll; wer
 später dazukommt, ist nicht automatisch dabei. Wer schon gezahlt hat und
 abgewählt wird, behält eine 0-€-Zeile, damit der Betrag verrechnet wird.
 
-**Deploy:** Migration 0068 VOR dem App-Merge einspielen (sonst verspricht die
-App eine Verrechnung, die noch fehlt). Vorher abgerechnete Törns auf bereits
-zurückgezahlte Mehrbeträge prüfen; die Migration markiert betroffene Törns als
-geändert.
+**Deploy:** Trockenlauf, dann Migration 0068 und App-Redeploy direkt
+hintereinander. Ablauf in [`self-hosting.md`](self-hosting.md), Abschnitt
+„Migration 0068".
 
 ### Mehrere Zahlungen für eine Tranche
 Jede Zahlung wird als eigene Gutschrift gespeichert. Matrix aggregiert; Detail-Ansicht der Zelle zeigt alle Einzel-Zahlungen mit Datum + Notiz.

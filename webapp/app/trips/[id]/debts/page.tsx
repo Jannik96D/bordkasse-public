@@ -85,7 +85,7 @@ export default async function DebtsPage({
         </p>
         {surplusIncluded && debts.length > 0 && (
           <p className="mt-1 text-xs text-ink-soft">
-            Zu viel gezahlte Anzahlungen sind eingerechnet. Nicht zusätzlich extra zurücküberweisen.
+            Zu viel gezahlte Anzahlungen sind eingerechnet. Bitte nicht zusätzlich zurücküberweisen.
           </p>
         )}
       </header>

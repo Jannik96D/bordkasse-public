@@ -1,17 +1,7 @@
-// getPrepaymentPoolBalances (lib/queries/prepayments.ts) — PR 4 / Fix 5.
-//
-// Die Funktion soll dieselbe Grundgesamtheit zählen wie die SQL-View
-// v_prepayment_payments (0025_self_payment_confirmation.sql): JEDE
-// bestätigte Anzahlungs-Gutschrift von credit_from zählt als Pool-Beitrag
-// dieser Person — unabhängig davon, an wen sie ging (credit_to).
-//
-// Die vorherige Implementierung verlangte zusätzlich `credit_to ===
-// advancerId || Selbst-Credit`. Nach einem Crewwechsel (PR 4 / Fix 1, siehe
-// replace-member.test.ts) bleibt eine übernommene Zahlung an credit_from = B
-// hängen, ihr ursprüngliches credit_to zeigt aber weiterhin auf den
-// DAMALIGEN Vorstrecker — bei einem künftigen Vorstrecker-Wechsel wäre eine
-// solche Zahlung hier fälschlich verschluckt worden (isToAdvancer wird
-// false), obwohl v_prepayment_payments sie weiterhin zählt.
+// getPrepaymentPoolBalances: Grundlage für Bilanz-Seite, Fortschritt und die
+// Sperre der Sofort-Löschung. Welche Gutschrift eine Rückzahlung ist, sagt die
+// View v_pool_credits (0068; pgTAP pool_surplus_bordkasse_test.sql) — hier
+// geht es darum, wie die App sie verrechnet.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -19,94 +9,55 @@ vi.mock("@/lib/supabase/read-client", () => ({ readClient: vi.fn() }));
 
 import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
 import { readClient } from "@/lib/supabase/read-client";
+import { createFakeSupabase } from "./helpers/fake-supabase";
 
-const mockedReadClient = vi.mocked(readClient);
+const TRIP = "aaaaaaaa-0000-4000-8000-000000000001";
+const OTHER_TRIP = "aaaaaaaa-0000-4000-8000-0000000000aa";
+const ANNA = "aaaaaaaa-0000-4000-8000-000000000002"; // streckt vor
+const BEN = "aaaaaaaa-0000-4000-8000-000000000003";
+const FORMER = "aaaaaaaa-0000-4000-8000-0000000000ff";
 
-const TRIP_ID = "aaaaaaaa-0000-4000-8000-000000000001";
-const ADVANCER_ID = "aaaaaaaa-0000-4000-8000-000000000002";
-const CREW_A_ID = "aaaaaaaa-0000-4000-8000-000000000003";
+const credit = (from: string, to: string | null, amount: number, is_refund = false, trip_id = TRIP) => ({
+  trip_id, credit_from: from, credit_to: to, amount, is_refund,
+});
 
-function makeSupabase(txRows: Array<Record<string, unknown>>, oblRows: Array<Record<string, unknown>> = []) {
-  const make = (table: string) => {
-    let rows: Array<Record<string, unknown>> = table === "transactions" ? [...txRows] : table === "prepayment_obligations" ? [...oblRows] : [];
-    const b: Record<string, unknown> = {};
-    b.select = () => b;
-    b.eq = (col: string, val: unknown) => {
-      rows = rows.filter((r) => r[col] === val);
-      return b;
-    };
-    b.not = () => b;
-    b.is = (col: string, val: unknown) => {
-      rows = rows.filter((r) => (val === null ? r[col] === null || r[col] === undefined : r[col] === val));
-      return b;
-    };
-    b.maybeSingle = () => Promise.resolve({ data: rows[0] ?? null });
-    b.then = (onFulfilled: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(onFulfilled);
-    return b;
-  };
-  return { from: (table: string) => make(table) };
+function setup(credits: Record<string, unknown>[], soll: Record<string, number> = {}) {
+  const f = createFakeSupabase({
+    v_pool_credits: credits,
+    prepayment_obligations: Object.entries(soll).map(([person_id, total_amount]) => ({ trip_id: TRIP, person_id, total_amount })),
+  });
+  vi.mocked(readClient).mockResolvedValue(f.client as never);
+  return f;
 }
+const run = async () => new Map((await getPrepaymentPoolBalances(TRIP)).map((r) => [r.person_id, r]));
 
 describe("getPrepaymentPoolBalances", () => {
-  beforeEach(() => {
-    mockedReadClient.mockReset();
+  beforeEach(() => vi.mocked(readClient).mockReset());
+
+  it("zählt eine Einzahlung auch dann, wenn sie an eine frühere vorstreckende Person ging", async () => {
+    setup([credit(BEN, FORMER, 200)]);
+    expect((await run()).get(BEN)?.paid).toBe(200);
   });
 
-  it("zählt eine bestätigte Anzahlungs-Gutschrift, deren credit_to NICHT dem aktuellen Vorstrecker entspricht", async () => {
-    // Repräsentiert exakt den Zustand nach einem Crewwechsel (Fix 1): die
-    // Zahlung wurde per UPDATE auf credit_from = CREW_A_ID (die neue Person)
-    // umgehängt, aber credit_to zeigt noch auf den historischen Empfänger,
-    // NICHT auf den (hypothetisch inzwischen gewechselten) Vorstrecker.
-    const historicalPayment = {
-      trip_id: TRIP_ID,
-      type: "credit",
-      amount: 200,
-      credit_from: CREW_A_ID,
-      credit_to: "aaaaaaaa-0000-4000-8000-0000000000ff", // weder ADVANCER_ID noch self
-      confirmed_at: "2026-08-01T10:00:00Z",
-      tranche_id: "aaaaaaaa-0000-4000-8000-000000000009",
-      deleted_at: null,
-    };
-    mockedReadClient.mockResolvedValue(makeSupabase([historicalPayment]) as never);
-
-    const result = await getPrepaymentPoolBalances(TRIP_ID);
-    const row = result.find((r) => r.person_id === CREW_A_ID);
-    expect(row?.paid).toBe(200);
+  it("Rückzahlung mit Rate: beide Salden sind ausgeglichen", async () => {
+    // Ben zahlt 1.000 € bei Soll 750 €, Anna erstattet 250 €.
+    setup(
+      [credit(ANNA, ANNA, 750), credit(BEN, ANNA, 1000), credit(ANNA, BEN, 250, true)],
+      { [ANNA]: 750, [BEN]: 750 },
+    );
+    const r = await run();
+    expect(r.get(BEN)).toMatchObject({ paid: 750, balance: 0 });
+    expect(r.get(ANNA)).toMatchObject({ paid: 750, balance: 0 });
   });
 
-  it("zählt weiterhin normale Zahlungen an den aktuellen Vorstrecker (kein Fehlalarm)", async () => {
-    const normalPayment = {
-      trip_id: TRIP_ID,
-      type: "credit",
-      amount: 100,
-      credit_from: CREW_A_ID,
-      credit_to: ADVANCER_ID,
-      confirmed_at: "2026-08-01T10:00:00Z",
-      tranche_id: "aaaaaaaa-0000-4000-8000-000000000009",
-      deleted_at: null,
-    };
-    mockedReadClient.mockResolvedValue(makeSupabase([normalPayment]) as never);
-
-    const result = await getPrepaymentPoolBalances(TRIP_ID);
-    const row = result.find((r) => r.person_id === CREW_A_ID);
-    expect(row?.paid).toBe(100);
+  it("Fremde Törns zählen nicht mit", async () => {
+    setup([credit(BEN, ANNA, 100), credit(BEN, ANNA, 900, false, OTHER_TRIP)]);
+    expect((await run()).get(BEN)?.paid).toBe(100);
   });
 
-  it("zählt eine unbestätigte Selbstmeldung weiterhin NICHT (confirmed_at IS NULL)", async () => {
-    const pending = {
-      trip_id: TRIP_ID,
-      type: "credit",
-      amount: 999,
-      credit_from: CREW_A_ID,
-      credit_to: ADVANCER_ID,
-      confirmed_at: null,
-      tranche_id: "aaaaaaaa-0000-4000-8000-000000000009",
-      deleted_at: null,
-    };
-    mockedReadClient.mockResolvedValue(makeSupabase([pending]) as never);
-
-    const result = await getPrepaymentPoolBalances(TRIP_ID);
-    const row = result.find((r) => r.person_id === CREW_A_ID);
-    expect(row?.paid ?? 0).toBe(0);
+  it("Lesefehler wirft, statt „nichts bezahlt“ zu melden", async () => {
+    const f = setup([], { [BEN]: 100 });
+    f.failOn({ table: "v_pool_credits", action: "select" });
+    await expect(getPrepaymentPoolBalances(TRIP)).rejects.toThrow(/Anzahlungs-Buchungen/);
   });
 });

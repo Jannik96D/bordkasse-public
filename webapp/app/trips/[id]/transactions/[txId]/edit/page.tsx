@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { getTrip, getTripMembers, getCategories } from "@/lib/queries/trips";
-import { getTranches, getPlan } from "@/lib/queries/prepayments";
+import { getTranches, getPlan, getPlanExclusions } from "@/lib/queries/prepayments";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { round2 } from "@/lib/utils";
 import { getCurrencyOptions } from "@/lib/rates/currency-options";
@@ -66,12 +66,14 @@ export default async function EditTransactionPage({
     redirect(`/trips/${tripId}/transactions`);
   }
 
+  const notInPrepayment = new Set(await getPlanExclusions(tripId));
   const memberOptions = members.map((m) => ({
     person_id: m.person_id,
     display_name: m.display_name,
     on_board_from: m.on_board_from,
     on_board_to: m.on_board_to,
     is_alcoholic_effective: m.is_alcoholic_effective,
+    in_prepayment: !notInPrepayment.has(m.person_id),
   }));
   const categoryOptions = categories.map((c) => ({
     id: c.id,
