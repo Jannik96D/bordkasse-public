@@ -34,6 +34,7 @@
 | „Anzahlungsplan steht" / „Plan geändert" (PR6) | ✅ | alle mit Soll > 0 + vorstreckende Person, ohne Actor | Tag `plan-announce-<trip>` |
 | Notice an Observer (Dritt-Aktion) | ❌ | — | Mail-only |
 | Crew-Einladung (Magic-Link) | ❌ | — | technisch unmöglich (noch kein Abo) |
+| Offene Schulden nach der Abrechnung (Cron, einmal je Törn) | ✅ | wer noch zahlt | teilt `trips.debt_reminded_at` mit der Mail, Tag `debt-reminder-<trip>` |
 | Manueller Einzel-Reminder (🔔-Button) | ❌ | — | **bewusst Mail-only** (kein Tranche-/Betrag-Kontext am Aufrufpunkt; der Cron deckt den automatischen Pfad ab) |
 
 ## Anti-Spam-Regeln (im Code verankert)

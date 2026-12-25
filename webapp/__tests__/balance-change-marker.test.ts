@@ -27,7 +27,7 @@ vi.mock("@/lib/auth/authz", () => ({
   isAdmin: vi.fn(),
 }));
 vi.mock("@/lib/auth/get-current-person", () => ({ getCurrentPerson: vi.fn() }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMagicLink: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/lib/auth/origin", () => ({ resolveOrigin: vi.fn(() => "http://localhost:3000") }));
 
 import { updateTripDates } from "@/lib/actions/trips";

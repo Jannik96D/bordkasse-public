@@ -13,9 +13,15 @@ import {
   type CategoryIconName,
 } from "@/lib/categories/icons";
 
+const CategoryName = z
+  .string()
+  .trim()
+  .min(1, "Bitte einen Namen eingeben.")
+  .max(40, "Der Name darf höchstens 40 Zeichen haben.");
+
 const AddCatSchema = z.object({
   trip_id: z.string().uuid(),
-  name: z.string().trim().min(1).max(40),
+  name: CategoryName,
   icon: z.string().trim().max(40).optional().or(z.literal("")),
 });
 
@@ -23,6 +29,12 @@ const SetIconSchema = z.object({
   category_id: z.string().uuid(),
   trip_id: z.string().uuid(),
   icon: z.enum(CATEGORY_ICON_NAMES),
+});
+
+const RenameSchema = z.object({
+  category_id: z.string().uuid(),
+  trip_id: z.string().uuid(),
+  name: CategoryName,
 });
 
 export type CatState =
@@ -147,5 +159,54 @@ export async function setCategoryIcon(
   });
 
   revalidatePath(`/trips/${parsed.data.trip_id}/settings`);
+  return { ok: true };
+}
+
+/** Kategorie umbenennen. Buchungen hängen an der ID und behalten ihre Kategorie. */
+export async function renameCategory(
+  categoryId: string,
+  name: string,
+  tripId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const parsed = RenameSchema.safeParse({ category_id: categoryId, trip_id: tripId, name });
+  if (!parsed.success) {
+    return { ok: false, message: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
+  }
+
+  const auth = await requireSkipperOrAdmin(parsed.data.trip_id);
+  if (!auth.ok) return { ok: false, message: auth.message };
+
+  const supabase = createAdminClient();
+  const archivedCheck = await assertTripNotArchived(supabase, parsed.data.trip_id);
+  if (!archivedCheck.ok) return { ok: false, message: archivedCheck.message };
+
+  const { data, error } = await supabase
+    .from("trip_categories")
+    .update({ name: parsed.data.name })
+    .eq("id", parsed.data.category_id)
+    .eq("trip_id", parsed.data.trip_id)
+    .select("id");
+  if (error) {
+    // UNIQUE (trip_id, name)
+    if (error.code === "23505") return { ok: false, message: "Eine Kategorie mit diesem Namen gibt es schon." };
+    console.error("[bordkasse:db]", error.message);
+    return { ok: false, message: "Umbenennen fehlgeschlagen. Bitte erneut versuchen." };
+  }
+  if (!data || data.length === 0) {
+    return { ok: false, message: "Diese Kategorie gibt es nicht mehr. Bitte Seite neu laden." };
+  }
+
+  await logAudit(supabase, {
+    table_name: "trip_categories",
+    operation: "UPDATE",
+    record_id: parsed.data.category_id,
+    trip_id: parsed.data.trip_id,
+    actor_person_id: auth.personId,
+    payload: { name: parsed.data.name },
+  });
+
+  revalidatePath(`/trips/${parsed.data.trip_id}/settings`);
+  revalidatePath(`/trips/${parsed.data.trip_id}/transactions`);
+  revalidatePath(`/trips/${parsed.data.trip_id}/stats`);
   return { ok: true };
 }

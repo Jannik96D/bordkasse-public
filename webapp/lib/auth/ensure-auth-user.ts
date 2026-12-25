@@ -54,7 +54,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
  *      nie die Adresse.
  *
  * Aufrufer: `signInWithMagicLink` (app/login/actions.ts) nach Rate-Limit und
- * Whitelist, `sendInvitationMagicLink` (lib/auth/invite.ts) vor dem
+ * Whitelist, früher auch die Einladung (lib/auth/invite.ts) vor dem
  * OTP-Versand. Beide verschicken den Link danach mit
  * `shouldCreateUser: false`.
  */

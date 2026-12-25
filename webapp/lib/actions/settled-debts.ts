@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { isAdmin, requireMember } from "@/lib/auth/authz";
+import { requireMember, requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { logAudit } from "@/lib/db/audit";
 import { sendMails, type MailMessage } from "@/lib/email/send";
 import { renderDebtSettledMail } from "@/lib/email/debt-settled-template";
@@ -67,14 +67,18 @@ export async function toggleDebtSettled(input: {
   }
   const { trip_id, from_person_id, to_person_id, amount, settled, settlement_id } = parsed.data;
 
-  const auth = await requireMember(trip_id);
+  // Wer zahlt oder das Geld bekommt, hakt selbst ab. Skipper, Co-Skipper und
+  // Admin dürfen es stellvertretend: zwischen zwei Personen ohne Login könnte
+  // es sonst niemand, und der Törn würde nie automatisch gelöscht. Beide
+  // Seiten bekommen dann eine Mail mit dem Namen der abhakenden Person.
+  const lead = await requireSkipperOrAdmin(trip_id);
+  const auth = lead.ok ? lead : await requireMember(trip_id);
   if (!auth.ok) return { ok: false, message: auth.message };
-
-  // Nur die direkt Beteiligten (Schuldner oder Gläubiger) oder Admin
-  // dürfen das Häkchen setzen — unbeteiligte Crewmitglieder nicht.
-  const admin = await isAdmin();
-  const forbidden = { ok: false, message: "Nur wer zahlt oder das Geld bekommt darf das Häkchen setzen." };
-  if (!admin && auth.personId !== from_person_id && auth.personId !== to_person_id) {
+  const forbidden = {
+    ok: false,
+    message: "Das Häkchen setzen nur die beiden Beteiligten oder die Leitung.",
+  };
+  if (!lead.ok && auth.personId !== from_person_id && auth.personId !== to_person_id) {
     return forbidden;
   }
 
@@ -150,10 +154,10 @@ export async function toggleDebtSettled(input: {
     let mailsFailed = 0;
     let notified = false;
     // Slice 10: „bezahlt → offen → bezahlt" wäre ein echter Wechsel und würde
-    // jedes Mal mailen. Deshalb zusätzlich 10 Benachrichtigungen pro Stunde je
-    // (Akteur, Törn); darüber wird das Häkchen trotzdem gespeichert, nur
+    // jedes Mal mailen. Deshalb zusätzlich 30 Benachrichtigungen pro Stunde je
+    // (Akteur, Törn), genug, um alle Zahlungen eines Törns stellvertretend abzuhaken; darüber wird das Häkchen trotzdem gespeichert, nur
     // Mail/Push entfallen (neutral, kein Fehler). Fail-open bei DB-Fehler.
-    const notifyAllowed = await withinActionLimit(`debt-mail:${auth.personId}:${trip_id}`, 10, 60 * 60);
+    const notifyAllowed = await withinActionLimit(`debt-mail:${auth.personId}:${trip_id}`, 30, 60 * 60);
     try {
       if (!notifyAllowed) throw new Error("debt-mail-limit");
       const res = await sendDebtSettledMails(supabase, {
@@ -190,7 +194,7 @@ export async function toggleDebtSettled(input: {
     }
     if (existing) {
       // Berechtigung gegen die Zeile prüfen, nicht gegen die Formularwerte.
-      if (!admin && auth.personId !== existing.from_person_id && auth.personId !== existing.to_person_id) {
+      if (!lead.ok && auth.personId !== existing.from_person_id && auth.personId !== existing.to_person_id) {
         return forbidden;
       }
       const { error } = await supabase.from("settled_debts").delete().eq("id", existing.id).eq("trip_id", trip_id);

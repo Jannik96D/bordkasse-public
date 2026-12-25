@@ -1,3 +1,4 @@
+import { runDebtReminders } from "@/lib/settlement-reminders";
 import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -89,13 +90,16 @@ export async function GET(request: NextRequest) {
   // zählt als `failed`; eigenes Zeitbudget (ITEM_TIME_BUDGET_MS).
   const items = await runItemReminders(supabase, todayIso);
 
+  // Offene Schulden nach der Abrechnung (0069): eigenes Budget, wirft nie.
+  const debts = await runDebtReminders(supabase, today.getTime());
+
   if ("error" in trancheResult) {
     return NextResponse.json(
-      { ok: false, error: trancheResult.error, items: summarize(items), ranAt: new Date().toISOString() },
+      { ok: false, error: trancheResult.error, items: summarize(items), debts: summarize(debts), ranAt: new Date().toISOString() },
       { status: 500 },
     );
   }
-  return NextResponse.json(combine(trancheResult, items));
+  return NextResponse.json(combine(trancheResult, items, debts));
 }
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
@@ -410,17 +414,20 @@ type PartResult = ItemReminderRunResult;
 
 const summarize = (r: PartResult) => ({ processed: r.processed, sent: r.sent, skipped: r.skipped, failed: r.failed });
 
-/** Antwort-JSON: Summen über Tranchen + Posten, plus Aufschlüsselung. */
-function combine(tranches: PartResult, items: PartResult) {
+/** Antwort-JSON: Summen über alle Teile, plus Aufschlüsselung. */
+function combine(tranches: PartResult, items: PartResult, debts: PartResult) {
+  const parts = [tranches, items, debts];
+  const sum = (key: "processed" | "sent" | "skipped" | "failed") => parts.reduce((n, p) => n + p[key], 0);
   return {
     ok: true,
-    processed: tranches.processed + items.processed,
-    sent: tranches.sent + items.sent,
-    skipped: tranches.skipped + items.skipped,
-    failed: tranches.failed + items.failed,
+    processed: sum("processed"),
+    sent: sum("sent"),
+    skipped: sum("skipped"),
+    failed: sum("failed"),
     tranches: summarize(tranches),
     items: summarize(items),
-    errors: [...tranches.errors, ...items.errors],
+    debts: summarize(debts),
+    errors: parts.flatMap((p) => p.errors),
     ranAt: new Date().toISOString(),
   };
 }

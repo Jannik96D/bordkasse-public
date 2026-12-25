@@ -22,6 +22,11 @@ import { ItemsSection } from "./items-section";
 import { StatusLegend } from "./payment-card-parts";
 import { getCrewNotifyState } from "@/lib/queries/crew-notify";
 import { formatNotifiedAt } from "@/lib/prepayments/notify";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { prepaymentPageState } from "@/lib/payments/prepayment";
+import { paymentDetailsEnabled } from "@/lib/payments/seal";
+import { PaymentInfo } from "@/components/payment-info";
+import { PaymentRelease } from "@/components/payment-release";
 
 export default async function PrepaymentsPage({
   params,
@@ -66,6 +71,31 @@ export default async function PrepaymentsPage({
   // Zahlung sieht ihre Karte in der Vollansicht, unabhängig davon, ob sie die
   // Matrix des Anzahlungsplans verwalten darf.
   const canManageItems = admin || isMyTripSkipper;
+  // Zahlungsdaten: hier nur WAS es gibt; den Inhalt holt PaymentInfo per Action.
+  const payment =
+    myMember && paymentDetailsEnabled() && !trip.retention_purged_at
+      ? await prepaymentPageState(createAdminClient(), id, myMember.person_id)
+      : null;
+  const memberOf = new Map(members.map((m) => [m.person_id, m]));
+  const paymentSection = payment && (
+    <>
+      <PaymentRelease
+        tripId={id}
+        purpose="prepayment"
+        payers={payment.payers.map((p) => ({
+          ...p, name: memberOf.get(p.id)?.display_name ?? "?", hasLogin: memberOf.get(p.id)?.is_ghost === false,
+        }))}
+        releasedTo={payment.releasedTo}
+      />
+      {payment.myPayments.length > 0 && (
+        <div className="mb-4">
+          {payment.myPayments.map((p) => (
+            <PaymentInfo key={p.source} tripId={id} from={{ prepayment: p.source }} toName={memberOf.get(p.to)?.display_name ?? "?"} label={p.label} />
+          ))}
+        </div>
+      )}
+    </>
+  );
   const itemMembers = members.map((m) => ({ id: m.person_id, display_name: m.display_name, hasEmail: !!m.email }));
   const itemsSection = (
     <ItemsSection
@@ -92,6 +122,7 @@ export default async function PrepaymentsPage({
     return (
       <main className="mx-auto max-w-2xl px-4 py-6">
         <h1 className="mb-4 text-lg font-bold text-primary">Meine Anzahlungen</h1>
+        {paymentSection}
         {plan ? (
           <CrewSelfView
             tripId={id}
@@ -117,6 +148,7 @@ export default async function PrepaymentsPage({
     return (
       <main className="mx-auto max-w-2xl px-4 py-6">
         <h1 className="mb-4 text-lg font-bold text-primary">Anzahlungen</h1>
+        {paymentSection}
         <section className="rounded-lg border border-dashed border-primary/30 bg-navy-light/30 p-6 text-center">
           <p className="font-medium text-primary">Noch kein Anzahlungsplan</p>
           <p className="mx-auto mt-1 max-w-md text-sm text-ink-soft">
@@ -139,6 +171,7 @@ export default async function PrepaymentsPage({
   return (
     <main className="mx-auto max-w-4xl px-4 pb-24 pt-4">
       <h1 className="mb-4 text-lg font-bold text-primary">Anzahlungen</h1>
+      {paymentSection}
 
       <PrepaymentMatrix
         tripId={id}

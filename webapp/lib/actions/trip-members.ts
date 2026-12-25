@@ -1,15 +1,13 @@
 "use server";
 
 import { z } from "zod";
-import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin, requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { logAudit } from "@/lib/db/audit";
 import { markBalancesMayHaveChanged } from "@/lib/db/settlement-marker";
-import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { INVITE_MAIL_FAILED_MSG, sendInvitationMail } from "@/lib/auth/invite";
 import { INVITE_LIMIT_MESSAGE, withinInviteLimit } from "@/lib/auth/action-rate-limit";
-import { resolveOrigin } from "@/lib/auth/origin";
 import { daysBetween, displayNameFromEmail, todayIso } from "@/lib/utils";
 import { calculateItemObligations } from "@/lib/calc/prepayment-item-shares";
 import { personHasBookingTrace } from "@/lib/auth/cross-trip";
@@ -217,9 +215,9 @@ export async function inviteMember(_prev: MemberState, formData: FormData): Prom
   let warning: string | undefined;
   if (email) {
     try {
-      const hdrs = await headers();
-      const origin = resolveOrigin(hdrs.get("origin"));
-      const res = await sendInvitationMagicLink(email, origin);
+      const res = await sendInvitationMail(supabase, {
+        tripId: trip_id, personId, email, actorPersonId: auth.personId,
+      });
       if (!res.ok) {
         warning = "Mitglied hinzugefügt, aber die Einladungs-Mail konnte nicht verschickt werden.";
         console.error("[bordkasse:invite] Versand fehlgeschlagen:", res.message);
@@ -651,6 +649,7 @@ async function mayChangeSharedIdentity(
  *                                             werden)
  */
 export async function updateMember(_prev: MemberState, formData: FormData): Promise<MemberState> {
+  let warning: string | undefined;
   const parsed = UpdateMemberSchema.safeParse({
     member_id: formData.get("member_id"),
     trip_id: formData.get("trip_id"),
@@ -824,7 +823,7 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
         // Ghosts ohne Login (zwei vom Skipper angelegte Platzhalter).
         // Der Skipper soll die Person stattdessen über „Crew einladen" mit
         // dieser E-Mail hinzufügen — dann behält sie ihr bestehendes Konto
-        // und bekommt einen Login-Link, den sie selbst annehmen kann.
+        // und bekommt eine Einladung per Mail.
         const inUsePerson = (emailInUse as unknown as {
           persons: { display_name: string; auth_user_id: string | null }
             | { display_name: string; auth_user_id: string | null }[];
@@ -840,7 +839,7 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
               "Diese E-Mail-Adresse gehört bereits zu einem bestehenden Konto. " +
               "Entferne den aktuellen Creweintrag (ohne E-Mail) und füge die Person " +
               "stattdessen über „Crew einladen“ mit dieser E-Mail hinzu — sie behält dann ihr " +
-              "bestehendes Konto und bekommt einen Login-Link.",
+              "bestehendes Konto und bekommt eine Einladung per Mail.",
           };
         }
 
@@ -907,13 +906,15 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
 
       // Slice 10: gleiches Einladungs-Limit; bei Überschreitung bleibt die
       // Adresse gespeichert, nur der Link geht nicht raus (wie ein Mailfehler).
-      if (isFirstEmail && (await withinInviteLimit(auth.personId, trip_id))) {
-        try {
-          const hdrs = await headers();
-          const origin = resolveOrigin(hdrs.get("origin"));
-          await sendInvitationMagicLink(email, origin);
-        } catch (e) {
-          console.error("[bordkasse:invite-on-edit]", e);
+      if (isFirstEmail) {
+        const sent =
+          (await withinInviteLimit(auth.personId, trip_id)) &&
+          (await sendInvitationMail(supabase, {
+            tripId: trip_id, personId: member.person_id, email, actorPersonId: auth.personId,
+          }));
+        if (!sent || !sent.ok) {
+          warning = INVITE_MAIL_FAILED_MSG;
+          console.error("[bordkasse:invite-on-edit]", sent ? sent.message : "Limit erreicht");
         }
       }
     }
@@ -921,7 +922,7 @@ export async function updateMember(_prev: MemberState, formData: FormData): Prom
 
   revalidatePath(`/trips/${trip_id}/settings`);
   revalidatePath(`/trips/${trip_id}`);
-  return { status: "ok" };
+  return warning ? { status: "ok", warning } : { status: "ok" };
 }
 
 /**

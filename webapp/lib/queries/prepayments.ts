@@ -16,7 +16,6 @@ export interface PrepaymentPlan {
   total_amount: number;
   /** Vorstrecker der Yachtanzahlung. NULL = Trip-Skipper. */
   advancer_person_id: string | null;
-  wero_id: string | null;
   whatsapp_template: string | null;
 }
 
@@ -54,7 +53,7 @@ export const getPlan = cache(async (tripId: string): Promise<PrepaymentPlan | nu
   const supabase = await readClient();
   const { data } = await supabase
     .from("prepayment_plan")
-    .select("trip_id, split_method, total_amount, advancer_person_id, wero_id, whatsapp_template")
+    .select("trip_id, split_method, total_amount, advancer_person_id, whatsapp_template")
     .eq("trip_id", tripId)
     .maybeSingle();
   if (!data) return null;

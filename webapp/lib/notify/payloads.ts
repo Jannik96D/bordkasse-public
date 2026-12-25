@@ -52,6 +52,28 @@ export function settlementUpdatedPush(tripName: string, tripId: string): PushPay
   };
 }
 
+/** Ohne Zahlungsdaten: Mitteilungen liegen auf fremden Servern und Sperrbildschirmen. */
+export function paymentReleasedPush(ownerName: string, tripName: string, tripId: string, purpose: "prepayment" | "settlement" = "settlement"): PushPayload {
+  return {
+    title: `Zahlungsdaten von ${cleanLine(ownerName)}`,
+    body: `Für „${cleanLine(tripName)}“ freigegeben. Tippe, um sie zu sehen.`,
+    url: tripUrl(tripId, purpose === "prepayment" ? "/prepayments" : "/debts"),
+    tag: `payment-release-${purpose}-${tripId}`,
+    alwaysShow: true,
+  };
+}
+
+/** Einmalige Erinnerung eine Woche nach der Abrechnung. */
+export function debtReminderPush(tripName: string, tripId: string, amount: number): PushPayload {
+  return {
+    title: `Noch offen: ${fmtEuro(amount)}`,
+    body: `Aus der Abrechnung für „${cleanLine(tripName)}“. Tippe, um die Schulden zu öffnen.`,
+    url: tripUrl(tripId, "/debts"),
+    tag: `debt-reminder-${tripId}`,
+    alwaysShow: true,
+  };
+}
+
 /**
  * An die Gegenpartei eines abgehakten Schuldpostens. `recipientRole` ist die
  * Rolle des EMPFÄNGERS dieses Pushes (nicht des Auslösers): Bekommt der

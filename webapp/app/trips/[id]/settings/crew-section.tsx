@@ -14,6 +14,7 @@ import type { TripMemberRow } from "@/lib/queries/trips";
 import { formatDate } from "@/lib/utils";
 import { tripVocab, type TripType, type TripVocab } from "@/lib/trip-vocab";
 import { InfoTooltip } from "@/components/info-tooltip";
+import { useToast } from "@/components/toast-provider";
 import { useConfirm } from "@/components/confirm-dialog";
 
 const initial: MemberState = { status: "idle" };
@@ -459,6 +460,14 @@ function AddMemberForm({
   );
 }
 
+/** Als Toast, weil sich das Formular nach dem Speichern von selbst schließt. */
+function useInviteWarning(state: { status: string; warning?: string }) {
+  const { show } = useToast();
+  useEffect(() => {
+    if (state.warning) show(state.warning, { variant: "error" });
+  }, [state, show]);
+}
+
 /**
  * Inline-Edit-Form, die unter einem ausgewählten Creweintrag erscheint.
  * Email + Name sind nur editierbar, wenn die Person noch keinen Auth-User hat
@@ -480,6 +489,7 @@ function EditMemberForm({
   onClose: () => void;
 }) {
   const [state, formAction, pending] = useActionState(updateMember, initial);
+  useInviteWarning(state);
   if (state.status === "ok") {
     setTimeout(onClose, 600);
   }
@@ -667,6 +677,7 @@ function ReplaceMemberForm({
   onClose: () => void;
 }) {
   const [state, formAction, pending] = useActionState(replaceMember, replaceInitial);
+  useInviteWarning(state);
   // Stabil über Retries desselben Form-Mounts (verlorene Antwort bei
   // flakey Yacht-WLAN) — macht die neue Person + den Anzahlungs-Transfer
   // serverseitig idempotent (Fund 3, Grill-Review). Gleiches Muster wie

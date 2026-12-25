@@ -7,14 +7,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
-vi.mock("@/lib/auth/authz", () => ({ requireMember: vi.fn(), isAdmin: vi.fn(async () => false) }));
+vi.mock("@/lib/auth/authz", () => ({ requireMember: vi.fn(), requireSkipperOrAdmin: vi.fn() }));
 vi.mock("@/lib/db/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("@/lib/email/send", () => ({ sendMails: vi.fn(async () => []) }));
 vi.mock("@/lib/notify/web-push", () => ({ sendPushToPersons: vi.fn() }));
 
 import { toggleDebtSettled } from "@/lib/actions/settled-debts";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { requireMember } from "@/lib/auth/authz";
+import { requireMember, requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { personHasBookingTrace } from "@/lib/auth/cross-trip";
 import { createFakeSupabase } from "./helpers/fake-supabase";
 
@@ -35,7 +35,10 @@ function fake(settled: Record<string, unknown>[] = []) {
   vi.mocked(createAdminClient).mockReturnValue(f.client as never);
   return f;
 }
-const as = (personId: string) => vi.mocked(requireMember).mockResolvedValue({ ok: true, personId } as never);
+const as = (personId: string, lead = false) => {
+  vi.mocked(requireMember).mockResolvedValue({ ok: true, personId } as never);
+  vi.mocked(requireSkipperOrAdmin).mockResolvedValue(lead ? { ok: true, personId } : { ok: false, message: "nein" });
+};
 const base = { tripId: TRIP, fromPersonId: BEN, toPersonId: ANNA, amount: 50 };
 const paid = { id: PAY, trip_id: TRIP, from_person_id: BEN, to_person_id: ANNA, amount: 50, applies: true };
 
@@ -61,6 +64,14 @@ describe("Häkchen setzen", () => {
     expect(res.message).toContain("nicht (mehr)");
   });
 
+  it("die Leitung darf stellvertretend, gebucht unter ihrem Namen", async () => {
+    as(CARL, true);
+    const f = fake();
+    f.onRpc("settle_debt", () => ({ data: [{ id: PAY, amount: 50 }] }));
+    expect((await toggleDebtSettled({ ...base, settled: true })).ok).toBe(true);
+    expect(f.rpcCalls.find((c) => c.name === "settle_debt")?.args).toMatchObject({ p_by: CARL });
+  });
+
   it("Unbeteiligte dürfen nicht", async () => {
     as(CARL);
     const f = fake();
@@ -70,6 +81,17 @@ describe("Häkchen setzen", () => {
 });
 
 describe("Häkchen entfernen", () => {
+  it("die Leitung darf ein fremdes Häkchen entfernen, Unbeteiligte nicht", async () => {
+    as(CARL);
+    const a = fake([paid]);
+    expect((await toggleDebtSettled({ ...base, settled: false, settlementId: PAY })).ok).toBe(false);
+    expect(a.rows("settled_debts")).toHaveLength(1);
+    as(CARL, true);
+    const b = fake([paid]);
+    expect((await toggleDebtSettled({ ...base, settled: false, settlementId: PAY })).ok).toBe(true);
+    expect(b.rows("settled_debts")).toHaveLength(0);
+  });
+
   it("löscht genau die Zahlung mit dieser ID", async () => {
     as(ANNA);
     const f = fake([paid, { ...paid, id: "aaaaaaaa-0000-4000-8000-000000000098" }]);

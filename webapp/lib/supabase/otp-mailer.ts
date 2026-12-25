@@ -3,7 +3,7 @@ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 /**
  * Cookieloser Client mit **Service-Role-Key** für den Magic-Link-Versand
- * (`signInWithOtp` in der Login-Action und in `sendInvitationMagicLink`).
+ * (`signInWithOtp` in der Login-Action).
  *
  * Sicherheitsrunde 2026-11, Slice 2: Kong lässt den anon-Key auf `/auth/v1/`
  * nur noch an eine Allowlist (Token-Refresh, `GET /user`, `POST /logout`,

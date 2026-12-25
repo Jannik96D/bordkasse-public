@@ -2,7 +2,7 @@
  * Versand von Anzahlungs-Erinnerungs-Mails.
  *
  * Zwei Pfade:
- *   1. Crew-Pfad      → persönliche Tranchen-Liste mit Wero-Hinweis
+ *   1. Crew-Pfad      → persönliche Tranchen-Liste
  *                       (Empfänger ≠ Vorstrecker).
  *   2. Vorstrecker-Pfad → Charterübersicht (Soll Vercharterer / Creweingänge /
  *                         schon überwiesen / noch offen) pro Tranche.
@@ -62,7 +62,7 @@ export async function sendPrepaymentReminderMail(params: {
     supabase.from("trips").select("name, skipper_id, trip_type").eq("id", params.tripId).maybeSingle(),
     supabase
       .from("prepayment_plan")
-      .select("wero_id, advancer_person_id, total_amount")
+      .select("advancer_person_id, total_amount")
       .eq("trip_id", params.tripId)
       .maybeSingle(),
   ]);
@@ -91,7 +91,6 @@ export async function sendPrepaymentReminderMail(params: {
     tripName: trip.name,
     tripType,
     personId: params.personId,
-    weroId: plan.wero_id ?? null,
     advancerPersonId,
     trancheId: params.trancheId,
     replyTo,
@@ -109,7 +108,6 @@ async function sendCrewReminder(
     tripName: string;
     tripType: "sailing" | "other";
     personId: string;
-    weroId: string | null;
     advancerPersonId: string;
     /** Wenn gesetzt, nur diese Tranche in die Mail packen (Cron-Pfad). */
     trancheId?: string;
@@ -196,7 +194,6 @@ async function sendCrewReminder(
     recipientName: person.display_name,
     tripName: args.tripName,
     tranches: openTranches,
-    weroId: args.weroId,
     advancerName,
     appUrl: `${SITE_URL}/trips/${args.tripId}/prepayments`,
     tripType: args.tripType,

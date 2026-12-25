@@ -722,6 +722,17 @@ Art, die auf Vercel nie auftritt — siehe `lib/auth/origin.ts` (gefixt, PR
 #239). Bei künftigen Env-Fallback-Ketten `||` statt `??` verwenden, wenn eine
 der Variablen aus einem Docker-`ARG` ohne Default stammen könnte.
 
+### Schlüssel für Zahlungsdaten (`PAYMENT_DETAILS_KEY`)
+
+Wero-Kontakt, IBAN und PayPal liegen verschlüsselt in `trip_payment_details`.
+Gilt für den heutigen Betrieb (k3s): Der Schlüssel liegt in OpenBao unter
+`kv/bordkasse/app` und ist schon angelegt. Das ExternalSecret `app-secrets` im
+Infra-Repo reicht ihn beim Start an die App weiter. Er gehört nicht ins Image,
+nicht nach `kv/bordkasse/backend` und nicht ins Datenbank-Backup: sonst wäre ein
+gestohlenes Backup wieder lesbar. Ohne den Schlüssel blendet die App Eingabe und
+Anzeige aus. Ändern kann ihn nur Nico (Issue im Infra-Repo, ohne Wert).
+Nach einem Wechsel sind gespeicherte Angaben unlesbar und werden neu eingegeben.
+
 ### Die beiden Crons
 
 `vercel.json` ist mit dem Cutover entfallen (es trug neben den beiden Crons
@@ -1027,7 +1038,7 @@ Alles andere fällt in die Catch-all `/auth/v1/`, deren ACL nur noch die Gruppe
 `admin` (Service-Role-Key) zulässt → anon bekommt **403**. Über `admin` laufen
 Kontoanlage (`ensureAuthUser`) und der Magic-Link-Versand: `signInWithOtp`
 nutzt seit Slice 2 `lib/supabase/otp-mailer.ts` (Service-Role-Key, cookielos)
-in der Login-Action und in `sendInvitationMagicLink`. Die 403 kommt bewusst
+in der Login-Action. Die 403 kommt bewusst
 aus der ACL und nicht aus `request-termination`: Routing passiert vor der
 Authentifizierung, eine Terminierungs-Route würde auch den Service-Role-Key
 aussperren.

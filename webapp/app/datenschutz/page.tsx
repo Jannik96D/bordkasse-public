@@ -35,7 +35,7 @@ export default function DatenschutzPage() {
           <h2 className="text-base font-semibold">2. Welche Daten werden verarbeitet?</h2>
           <ul className="ml-5 list-disc">
             <li>
-              <strong>E-Mail-Adresse</strong>: für Login per Magic-Link und Crew-Einladungen.
+              <strong>E-Mail-Adresse</strong>: für die Anmeldung per Login-Link und für Crew-Einladungen.
               Nur sichtbar für dich selbst und den Skipper deiner Crews.
             </li>
             <li>
@@ -54,6 +54,15 @@ export default function DatenschutzPage() {
             <li>
               <strong>Törndaten</strong>: Crew, Anwesenheitstage, Buchungen, Beträge,
               Aufteilungen, geteilt nur mit den Crewmitgliedern dieses Törns.
+            </li>
+            <li>
+              <strong>Zahlungsdaten (freiwillig)</strong>: Bekommst du Geld von anderen, kannst
+              du für diesen Törn Wero-Kontakt (Handynummer oder E-Mail-Adresse), IBAN mit
+              Kontoinhaber oder PayPal.Me-Name eingeben, wenn du etwas vorstreckst oder nach der
+              Abrechnung. Sehen können sie nur die Personen, für die du sie freigibst und die dir
+              Geld schulden. Die Daten werden verschlüsselt gespeichert, stehen in keiner Mail und
+              lassen sich jederzeit von dir löschen. In Sicherungskopien können sie danach noch
+              eine Zeit lang verschlüsselt enthalten sein.
             </li>
             <li>
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion
@@ -156,6 +165,13 @@ export default function DatenschutzPage() {
             <strong>Profilinformationen</strong> (Anzeigename, optionaler Nachname,
             E-Mail-Adresse, Alkohol-Flag) bleiben gespeichert, solange dein Konto existiert.
             Du kannst dein Konto jederzeit selbst löschen (siehe §8 „Konto selbst löschen“).
+          </p>
+          <p className="mt-2">
+            <strong>Zahlungsdaten</strong> (Wero-Kontakt, IBAN, PayPal) werden wenige Tage nach der
+            letzten Zahlung an dich gelöscht. Angaben von vor dem Törn bleiben bis nach der Abrechnung
+            gespeichert, damit du sie nicht neu eingeben musst. Spätestens gelöscht werden sie 30 Tage
+            nach Törnende, Angaben für die Abrechnung 90 Tage nach der Freigabe. Speichert jemand,
+            der dir Geld schickt, den QR-Code als Bild, liegt es auf dessen Gerät.
           </p>
           <p className="mt-2">
             <strong>Törnbezogene Daten werden 30 Tage nach Törnende automatisch gelöscht,</strong>{" "}

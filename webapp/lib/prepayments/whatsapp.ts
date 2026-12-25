@@ -10,29 +10,25 @@
  *   {{trip_name}}       Trip-Name
  *   {{amount}}          offener Betrag in €
  *   {{due_date}}        Fälligkeitsdatum, deutsch formatiert
- *   {{wero_link_or_id}} Wero-Request-Link oder Wero-ID, je nachdem was gesetzt
- *
- * Wero-Regel (Entscheidung Nutzer, PR6): ohne Wero-ID/-Link (leer oder nur
- * Leerzeichen) erwähnt der Text Wero nicht — eine Zeile, die nur aus
- * „Wero: {{wero_link_or_id}}" besteht (Default-Vorlage oder unverändert
- * übernommen), entfällt komplett; anderswo in einer eigenen Vorlage wird der
- * Platzhalter leer ersetzt.
+ *   {{wero_link_or_id}} „steht in der App“ (nur noch in alten Vorlagen)
  */
 
 import type { TripVocab } from "@/lib/trip-vocab";
 import { formatAmount } from "@/lib/utils";
 import { formatDeDate } from "@/lib/prepayments/dates";
-import { normalizeWeroId } from "@/lib/prepayments/notify";
 
-/** Zeile „Wero: {{wero_link_or_id}}" (beliebige Einrückung/Abstände). */
-const WERO_LINE = /^[ \t]*Wero:[ \t]*\{\{wero_link_or_id\}\}[ \t]*(?:\r?\n|$)/gm;
+/**
+ * Der Platzhalter {{wero_link_or_id}} steckt in gespeicherten Vorlagen und
+ * bleibt deshalb gültig. Nummern oder IBANs setzt die App nie in einen Chat-Text.
+ */
+const PAYMENT_HINT = "steht in der App";
 
 export const DEFAULT_WHATSAPP_TEMPLATE = `Hi {{name}}, kurze Erinnerung an die {{tranche_label}}
 für unseren Törn {{trip_name}}:
 
   Betrag: {{amount}} €
   Fällig: {{due_date}}
-  Wero:   {{wero_link_or_id}}
+  Wohin:  steht in der App unter „Anzahlungen“, sonst frag kurz nach
   Verwendungszweck: Anzahlung {{trip_name}} {{tranche_label}}
 
 Danke! 🙏 ⛵`;
@@ -49,7 +45,7 @@ für unsere${vocab.trip === "Reise" ? "" : "n"} ${vocab.trip} {{trip_name}}:
 
   Betrag: {{amount}} €
   Fällig: {{due_date}}
-  Wero:   {{wero_link_or_id}}
+  Wohin:  steht in der App unter „Anzahlungen“, sonst frag kurz nach
   Verwendungszweck: Anzahlung {{trip_name}} {{tranche_label}}
 
 Danke! 🙏 ⛵`;
@@ -62,22 +58,18 @@ export interface WhatsAppRenderInput {
   tripName: string;
   amount: number;
   dueDate: string;        // ISO YYYY-MM-DD
-  weroLink?: string | null;
-  weroId?: string | null;
 }
 
 export function renderWhatsAppText(input: WhatsAppRenderInput): string {
   const tmpl = input.template?.trim() || DEFAULT_WHATSAPP_TEMPLATE;
-  const wero = normalizeWeroId(input.weroLink) ?? normalizeWeroId(input.weroId);
   const amount = formatAmount(input.amount);
-  const base = wero ? tmpl : tmpl.replace(WERO_LINE, "");
-  return base
+  return tmpl
     .replaceAll("{{name}}", input.name)
     .replaceAll("{{tranche_label}}", input.trancheLabel)
     .replaceAll("{{trip_name}}", input.tripName)
     .replaceAll("{{amount}}", amount)
     .replaceAll("{{due_date}}", formatDeDate(input.dueDate))
-    .replaceAll("{{wero_link_or_id}}", wero ?? "");
+    .replaceAll("{{wero_link_or_id}}", PAYMENT_HINT);
 }
 
 /** Sammelnachricht: ein Block pro Person mit offenem Saldo. */
@@ -92,8 +84,6 @@ export interface BulkPersonInput {
 export function renderBulkWhatsAppText(params: {
   template?: string | null;
   tripName: string;
-  weroLink?: string | null;
-  weroId?: string | null;
   persons: BulkPersonInput[];
 }): string {
   if (params.persons.length === 0) return "";
@@ -105,8 +95,6 @@ export function renderBulkWhatsAppText(params: {
       tripName: params.tripName,
       amount: p.totalOpen,
       dueDate: p.firstOpenTranche.due_date,
-      weroLink: params.weroLink,
-      weroId: params.weroId,
     }),
   );
   return blocks.join("\n\n———\n\n");

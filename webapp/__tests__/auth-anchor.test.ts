@@ -14,7 +14,6 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/otp-mailer", () => ({ createOtpMailerClient: vi.fn() }));
 
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
-import { sendInvitationMagicLink } from "@/lib/auth/invite";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { createOtpMailerClient } from "@/lib/supabase/otp-mailer";
@@ -274,104 +273,5 @@ describe("getCurrentPerson — Neuanlage (Schritt 3) nur für ADMIN_EMAILS", () 
 
     expect(res).toBeNull();
     expect(db.deletes).toEqual([{ table: "persons" }]);
-  });
-});
-
-describe("sendInvitationMagicLink — Konto vor OTP, shouldCreateUser: false", () => {
-  const createUser = vi.fn();
-  const listUsers = vi.fn();
-  const updateUserById = vi.fn();
-  const deleteUser = vi.fn();
-  const signInWithOtp = vi.fn();
-  const order: string[] = [];
-
-  beforeEach(() => {
-    order.length = 0;
-    createUser.mockReset().mockImplementation(async () => {
-      order.push("createUser");
-      return { data: { user: { id: "u" } }, error: null };
-    });
-    listUsers.mockReset().mockResolvedValue({ data: { users: [] }, error: null });
-    updateUserById.mockReset().mockResolvedValue({ data: { user: { id: "u" } }, error: null });
-    signInWithOtp.mockReset().mockImplementation(async () => {
-      order.push("otp");
-      return { error: null };
-    });
-    deleteUser.mockReset().mockResolvedValue({ data: {}, error: null });
-    mockedAdminClient.mockReturnValue({
-      auth: { admin: { createUser, listUsers, updateUserById, deleteUser } },
-      // Verknüpfungsprüfung: Konto ist mit keiner Person verknüpft.
-      from: () => {
-        const b: Record<string, unknown> = {};
-        b.select = () => b;
-        b.eq = () => b;
-        b.maybeSingle = async () => ({ data: null, error: null });
-        return b;
-      },
-    } as never);
-    mockedOtpMailer.mockReturnValue({ auth: { signInWithOtp } } as never);
-  });
-
-  it("legt das Konto mit Anker an und verschickt danach den OTP ohne Kontoanlage", async () => {
-    const res = await sendInvitationMagicLink(GHOST_EMAIL, "https://app.example");
-
-    expect(res.ok).toBe(true);
-    expect(createUser).toHaveBeenCalledWith({
-      email: GHOST_EMAIL,
-      email_confirm: true,
-      app_metadata: { bordkasse_email: GHOST_EMAIL },
-    });
-    expect(order).toEqual(["createUser", "otp"]);
-    const arg = signInWithOtp.mock.calls[0][0] as { options: { shouldCreateUser?: boolean } };
-    expect(arg.options.shouldCreateUser).toBe(false);
-  });
-
-  it("email_exists, unverknüpftes Konto ohne Anker → gelöscht + neu angelegt, dann OTP (Grill B1)", async () => {
-    createUser
-      .mockImplementationOnce(async () => {
-        order.push("createUser");
-        return { data: { user: null }, error: { code: "email_exists", message: "x" } };
-      })
-      .mockImplementation(async () => {
-        order.push("createUser");
-        return { data: { user: { id: "u-neu" } }, error: null };
-      });
-    deleteUser.mockImplementation(async () => {
-      order.push("deleteUser");
-      return { data: {}, error: null };
-    });
-    listUsers.mockResolvedValue({
-      data: { users: [{ id: "u-alt", email: GHOST_EMAIL, app_metadata: {}, email_confirmed_at: null }] },
-      error: null,
-    });
-
-    const res = await sendInvitationMagicLink(GHOST_EMAIL, "https://app.example");
-
-    expect(res.ok).toBe(true);
-    expect(updateUserById).not.toHaveBeenCalled();
-    expect(order).toEqual(["createUser", "deleteUser", "createUser", "otp"]);
-  });
-
-  it("email_exists, Konto mit fremdem Anker → Einladung scheitert ohne Mail, wenn Zurücksetzen und Parken scheitern", async () => {
-    createUser.mockResolvedValue({ data: { user: null }, error: { code: "email_exists", message: "x" } });
-    listUsers.mockResolvedValue({
-      data: { users: [{ id: "u-b", email: GHOST_EMAIL, app_metadata: { bordkasse_email: "b@example.test" } }] },
-      error: null,
-    });
-    updateUserById.mockResolvedValue({ data: null, error: { code: "email_exists" } });
-
-    const res = await sendInvitationMagicLink(GHOST_EMAIL, "https://app.example");
-
-    expect(res.ok).toBe(false);
-    expect(signInWithOtp).not.toHaveBeenCalled();
-  });
-
-  it("anderer Fehler bei der Kontoanlage → keine Mail, ok: false", async () => {
-    createUser.mockResolvedValue({ data: { user: null }, error: { code: "unexpected_failure", message: "x" } });
-
-    const res = await sendInvitationMagicLink(GHOST_EMAIL, "https://app.example");
-
-    expect(res.ok).toBe(false);
-    expect(signInWithOtp).not.toHaveBeenCalled();
   });
 });

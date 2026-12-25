@@ -1,66 +1,61 @@
 import "server-only";
-import { createOtpMailerClient } from "@/lib/supabase/otp-mailer";
-import { ensureAuthUser } from "@/lib/auth/ensure-auth-user";
+import type { createAdminClient } from "@/lib/supabase/admin";
+import { appOrigin } from "@/lib/auth/origin";
+import { renderInvitationMail } from "@/lib/email/invitation-template";
+import { resolveReplyTo } from "@/lib/email/reply-to";
+import { sendMail } from "@/lib/email/send";
+import { formatDate } from "@/lib/utils";
+
+/** Hinweis im Formular, wenn die Person gespeichert ist, die Mail aber nicht rausging. */
+export const INVITE_MAIL_FAILED_MSG =
+  "Gespeichert, aber die Einladung konnte nicht verschickt werden. Die Person kann sich trotzdem mit ihrer E-Mail-Adresse auf der Login-Seite anmelden.";
+
+/** Kurze Timeouts: der Versand hängt an der Formular-Antwort. */
+const TIMEOUTS = { connectionTimeoutMs: 10_000, greetingTimeoutMs: 10_000, socketTimeoutMs: 20_000 };
 
 /**
- * Schickt einer eingeladenen Person die gebrandete Magic-Link-Mail.
+ * Schickt einer eingeladenen Person die Einladungsmail zum Törn.
  *
  * Aufrufer: `inviteMember` + `updateMember` (erste E-Mail eines Ghosts) in
  * lib/actions/trip-members.ts und `replaceMember` in lib/actions/prepayments.ts.
+ * Rechte und Einladungs-Limit prüfen die Aufrufer.
  *
- * Sicherheitsrunde 2026-11, Slice 1: das Auth-Konto wird VOR dem Versand
- * serverseitig über `ensureAuthUser` angelegt (bestätigt, mit Anker in
- * `app_metadata`), der OTP-Versand selbst legt mit `shouldCreateUser: false`
- * kein Konto mehr an. Damit funktioniert die Einladung auch bei
- * abgeschaltetem GoTrue-Signup (Slice 2).
+ * Läuft über den App-SMTP, nicht über GoTrue, und enthält keinen Login-Token.
+ * Ein Konto wird hier NICHT angelegt: die Adresse steht in `persons_private`
+ * und passiert damit die Login-Whitelist; `signInWithMagicLink` legt das Konto
+ * beim ersten Login über `ensureAuthUser` mit Anker an.
  *
- * Der Versand läuft über einen cookielosen Client mit Service-Role-Key
- * (`createOtpMailerClient`, Slice 2: Kong sperrt `/auth/v1/otp` für den
- * anon-Key) — cookielos, sonst würde die Skipper-Session des Aufrufers
- * berührt. Der Empfänger klickt →
- * /auth/confirm → /auth/verify → eingeloggt; `getCurrentPerson` verlinkt
- * die Ghost-Person, weil der Anker zur Adresse passt.
- *
- * Returns { ok: false } wenn Kontoanlage oder Versand scheitert, blockt
- * aber nicht die eigentliche Crew-Einladung (Skipper-Workflow bleibt
- * funktional, selbst wenn die Mail-Zustellung kurzzeitig hängt).
+ * Wirft nie: das Mitglied ist beim Aufruf schon gespeichert.
  */
-export async function sendInvitationMagicLink(
-  email: string,
-  origin: string,
+export async function sendInvitationMail(
+  supabase: ReturnType<typeof createAdminClient>,
+  args: { tripId: string; personId: string; email: string; actorPersonId: string },
 ): Promise<{ ok: boolean; message?: string }> {
-  // Defense-in-depth: ohne gültigen Origin würde `emailRedirectTo` auf eine
-  // kaputte URL zeigen — dann lieber sauber abbrechen statt eine unbrauchbare
-  // Mail zu verschicken.
-  if (!origin) {
-    return { ok: false, message: "Kein gültiger App-Origin — Mail nicht verschickt." };
-  }
-  const client = createOtpMailerClient();
-  if (!client) {
-    return { ok: false, message: "Supabase-Config fehlt — Mail nicht verschickt." };
-  }
+  try {
+    const [tripRes, personsRes, replyTo] = await Promise.all([
+      supabase.from("trips").select("name, start_date, end_date, trip_type").eq("id", args.tripId).maybeSingle(),
+      supabase.from("persons").select("id, display_name").in("id", [args.personId, args.actorPersonId]),
+      resolveReplyTo(supabase, args.tripId, args.actorPersonId),
+    ]);
+    const trip = tripRes.data;
+    if (tripRes.error || !trip) return { ok: false, message: "Törn nicht lesbar" };
+    const nameOf = (id: string) =>
+      (personsRes.data ?? []).find((p) => p.id === id)?.display_name as string | undefined;
+    const other = trip.trip_type === "other";
 
-  // Konto zuerst (fail-closed): ohne Konto + Anker würde der Link mit
-  // `shouldCreateUser: false` ohnehin nicht zugestellt bzw. die Ghost-Person
-  // beim Klick nicht verknüpft.
-  const ensured = await ensureAuthUser(email);
-  if (!ensured.ok) {
-    return { ok: false, message: `Konto konnte nicht vorbereitet werden (${ensured.code}).` };
+    const mail = renderInvitationMail({
+      recipientName: nameOf(args.personId) ?? "du",
+      inviterName: nameOf(args.actorPersonId) ?? (other ? "Deine Reiseleitung" : "Dein Skipper"),
+      tripName: trip.name,
+      tripDates: `${formatDate(trip.start_date)} – ${formatDate(trip.end_date)}`,
+      loginUrl: `${appOrigin()}/login`,
+      tripType: other ? "other" : "sailing",
+    });
+    const res = await sendMail({ to: args.email, ...mail, replyTo }, TIMEOUTS);
+    return res.ok ? { ok: true } : { ok: false, message: res.error };
+  } catch (e) {
+    // Keine Adresse ins Log.
+    console.error("[bordkasse:invite]", (e as { code?: unknown })?.code ?? "unbekannt");
+    return { ok: false, message: "Versand fehlgeschlagen" };
   }
-
-  const { error } = await client.auth.signInWithOtp({
-    email,
-    options: {
-      emailRedirectTo: `${origin}/auth/callback`,
-      // Konten legt ausschließlich ensureAuthUser an (mit Anker).
-      shouldCreateUser: false,
-    },
-  });
-
-  if (error) {
-    // Empfänger-Mail bewusst NICHT loggen (keine PII in die Container-Logs).
-    console.error("[bordkasse:invite] Einladungs-Mail fehlgeschlagen:", error.code ?? "unknown");
-    return { ok: false, message: error.code ?? "Versand fehlgeschlagen." };
-  }
-  return { ok: true };
 }

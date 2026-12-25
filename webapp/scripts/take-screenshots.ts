@@ -54,9 +54,10 @@
  *     Anna (skipper@) + Clara (clara@) via Admin-API an und verknüpft
  *     persons.auth_user_id (direkte auth.users-INSERTs sind unzuverlässig).
  *   - `public/about/00-about-preview.webp` ist gitignored (Meta-Vorschau).
- *   - 20 WebP-Dateien werden geschrieben; rc=0 + „Alle Screenshots … abgelegt".
+ *   - 21 WebP-Dateien werden geschrieben; rc=0 + „Alle Screenshots … abgelegt".
  */
 import { chromium, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import sharp from "sharp";
@@ -85,7 +86,13 @@ async function fetchMagicLink(email: string): Promise<string> {
   // Lokales Template = public/email/magic-link.html (token_hash-Flow wie Prod):
   // http://127.0.0.1:3000/auth/confirm?token_hash=…&type=email&email=…
   const match = body.match(/https?:\/\/[^\s"<>]+\/auth\/confirm\?[^\s"<>]+/);
-  if (!match) throw new Error("Kein /auth/confirm-Link in der Magic-Link-Mail gefunden");
+  if (!match) {
+    // Ältere lokale Container kennen die eigene Mailvorlage nicht (Standardmail
+    // ohne /auth/confirm): denselben Link direkt erzeugen.
+    console.log("  ↳ Eigene Mailvorlage fehlt lokal → Link über die Admin-API");
+    const { hashed_token } = JSON.parse(await localAdmin("/auth/v1/admin/generate_link", "POST", { type: "magiclink", email }));
+    return `${BASE_URL}/auth/confirm?token_hash=${hashed_token}&type=email&email=${encodeURIComponent(email)}`;
+  }
   return decodeEntities(match[0]);
 }
 
@@ -96,6 +103,36 @@ function decodeEntities(s: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'");
+}
+
+/**
+ * Nur für 21-zahlungsdaten: Zahlungsdaten gibt es erst nach der Abrechnung, der
+ * Demo-Törn läuft aber noch. Setzt den Zeitpunkt direkt in der LOKALEN
+ * Datenbank; verweigert jede andere Adresse.
+ */
+async function markTripSettled(tripId: string, settledAt: string | null) {
+  await localAdmin(`/rest/v1/trips?id=eq.${tripId}`, "PATCH", {
+    settlement_announced_at: settledAt,
+    settlement_mail_sent_at: settledAt,
+  });
+}
+
+/** Service-Role-Aufruf, ausschließlich gegen das lokale Supabase. */
+async function localAdmin(path: string, method: string, body: unknown): Promise<string> {
+  const env = Object.fromEntries(
+    readFileSync(resolve(__dirname, "../.env.local"), "utf8")
+      .split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]),
+  );
+  const url = new URL(env.NEXT_PUBLIC_SUPABASE_URL);
+  if (!["127.0.0.1", "localhost"].includes(url.hostname)) throw new Error("Nur gegen lokales Supabase");
+  const key = env.SUPABASE_SERVICE_ROLE_KEY;
+  const res = await fetch(`${url.origin}${path}`, {
+    method,
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${method} ${path.split("?")[0]}: ${res.status}`);
+  return res.text();
 }
 
 async function clearMailpit() {
@@ -433,7 +470,7 @@ async function main() {
   // (nur via setState nach erfolgreichem Server-Save) — und ein Click
   // hier sendet sonst das ganze Plan-Payload nochmal an den Server. Step 1
   // erklärt das Konzept ohnehin am besten: Aufteilungs-Methode, Kojen,
-  // Vorstrecker, Wero-ID. Wir scrollen zur Kojen-Sektion, weil das der
+  // Vorstrecker. Wir scrollen zur Kojen-Sektion, weil das der
   // visuell interessanteste Teil ist.
   await page.evaluate(() => {
     const h = Array.from(document.querySelectorAll("label, h2, h3")).find((el) =>
@@ -459,6 +496,13 @@ async function main() {
   });
   await page.waitForTimeout(400);
   await shot(page, "16-anzahlung-matrix");
+
+  // Damit die Crew-Ansicht (17) „So zahlst du an Anna“ zeigt. Braucht wie
+  // 21-zahlungsdaten PAYMENT_DETAILS_KEY in der Umgebung des Servers.
+  await page.getByRole("button", { name: "Zahlungsdaten freigeben" }).click();
+  await page.locator("#pay-wero").fill("0151 12345678");
+  await page.getByRole("button", { name: /^Für .+ freigeben$/ }).click();
+  await page.getByText("Deine Zahlungsdaten sind für").waitFor({ timeout: 15_000 });
 
   console.log("→ Weitere Zahlungen (Karte „Flüge“, Skipper-Sicht)");
   await page.evaluate(() => {
@@ -516,6 +560,32 @@ async function main() {
   await page.waitForTimeout(400);
   await hideDevArtifacts(page);
   await shot(page, "18-toern-fortschritt");
+
+  // Zum Schluss, weil dafür der laufende Törn kurz als abgerechnet gilt.
+  // Braucht PAYMENT_DETAILS_KEY (≥ 32 Zeichen) in der Umgebung des Servers.
+  console.log("→ Zahlungsdaten (Anna gibt frei, Clara sieht sie)");
+  await markTripSettled(tripId, new Date().toISOString());
+  await page.goto(`${BASE_URL}/trips/${tripId}/debts`);
+  await waitForLoad(page);
+  await page.getByRole("button", { name: "Zahlungsdaten freigeben" }).click();
+  await page.locator("#pay-wero").fill("0151 12345678");
+  await page.locator("#pay-iban").fill("DE89 3704 0044 0532 0130 00"); // offizielles Beispiel
+  await page.locator("#pay-account_holder").fill("Anna Beispiel");
+  await page.getByRole("button", { name: /^Für .* freigeben$/ }).click();
+  await page.getByText("Deine Zahlungsdaten sind für").waitFor({ timeout: 15_000 });
+  await logout(page, context);
+  await loginAs(page, CREW_EMAIL);
+  await page.goto(`${BASE_URL}/trips/${tripId}/debts`);
+  await waitForLoad(page);
+  await page.locator("summary", { hasText: "So zahlst du an" }).click();
+  await page.locator('img[alt^="QR-Code"]').waitFor({ timeout: 15_000 });
+  await page.evaluate(() => {
+    document.querySelector("main details")?.scrollIntoView({ block: "start" });
+    window.scrollBy(0, -130); // Platz für Header und Namenszeile
+  });
+  await page.waitForTimeout(400);
+  await shot(page, "21-zahlungsdaten");
+  await markTripSettled(tripId, null);
 
   console.log("→ /about-Seite selbst (Preview)");
   await page.goto(`${BASE_URL}/about`);

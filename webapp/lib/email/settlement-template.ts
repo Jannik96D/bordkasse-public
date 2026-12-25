@@ -16,14 +16,10 @@
  */
 
 import { renderMailShell, renderActionButton, renderHintBlock, escapeHtml, stripHtml, fmtEuro } from "./mail-shell";
+import { renderDebtRows, renderDebtText, type DebtItem } from "./debt-lines";
 import { tripVocab } from "@/lib/trip-vocab";
 
-export type DebtItem = {
-  counterparty_name: string;
-  amount: number;
-  /** "owes" = du schuldest counterparty, "receives" = counterparty zahlt dir */
-  direction: "owes" | "receives";
-};
+export type { DebtItem };
 
 export type SettlementMailParams = {
   recipientName: string;
@@ -67,6 +63,10 @@ export function renderSettlementMail(p: SettlementMailParams): { html: string; t
     Math.abs(pool) > 0.005
       ? `Laut Bilanz sind bei Anzahlung und weiteren Zahlungen zusätzlich ${pool < 0 ? "−" : "+"}${fmtEuro(Math.abs(pool))} offen. Das ist nicht im Zahlungsplan enthalten; maßgeblich ist die Anzahlungs-Übersicht in der App.`
       : "";
+  // Wer Geld bekommt, gibt die Zahlungsdaten selbst frei; in der Mail stehen nie welche.
+  const receiveText = p.debts.some((d) => d.direction === "receives")
+    ? "In der App kannst du den Zahlenden Wero, IBAN oder PayPal freigeben."
+    : "";
   const introText = p.isUpdate
     ? `${p.skipperName} hat Buchungen für unseren ${vocab.trip} aktualisiert, die Bilanz hat sich seit der letzten Mail geändert.`
     : `${p.skipperName} hat die ${vocab.kitty} für unseren ${vocab.trip} final abgerechnet.`;
@@ -81,20 +81,7 @@ export function renderSettlementMail(p: SettlementMailParams): { html: string; t
             </tr>`
     : "";
 
-  const debtsRows = p.debts
-    .map((d) => {
-      const line = d.direction === "owes"
-        ? `Du zahlst <strong>${fmtEuro(d.amount)}</strong> an <strong>${escapeHtml(d.counterparty_name)}</strong>`
-        : `<strong>${escapeHtml(d.counterparty_name)}</strong> zahlt dir <strong>${fmtEuro(d.amount)}</strong>`;
-      return `
-              <tr>
-                <td style="padding:10px 14px;background-color:#F4F2EC;border-radius:6px;margin-bottom:6px;font-size:14px;color:#1A2533;">
-                  ${line}
-                </td>
-              </tr>
-              <tr><td style="height:6px;line-height:6px;font-size:6px;">&nbsp;</td></tr>`;
-    })
-    .join("");
+  const debtsRows = renderDebtRows(p.debts);
 
   const debtsBlock = p.debts.length === 0
     ? ""
@@ -106,7 +93,8 @@ export function renderSettlementMail(p: SettlementMailParams): { html: string; t
                 </h3>
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                   ${debtsRows}
-                </table>
+                </table>${receiveText ? `
+                <p style="margin:4px 0 0 0;font-size:14px;line-height:1.5;color:#1A2533;">${receiveText}</p>` : ""}
               </td>
             </tr>`;
 
@@ -154,13 +142,8 @@ ${
   p.debts.length === 0
     ? ""
     : "\nZahlungsplan:\n" +
-      p.debts
-        .map((d) =>
-          d.direction === "owes"
-            ? `  • Du zahlst ${fmtEuro(d.amount)} an ${d.counterparty_name}`
-            : `  • ${d.counterparty_name} zahlt dir ${fmtEuro(d.amount)}`,
-        )
-        .join("\n") +
+      renderDebtText(p.debts) +
+      (receiveText ? `\n${receiveText}` : "") +
       "\n"
 }
 Zahlungen abhaken: ${p.appUrl}

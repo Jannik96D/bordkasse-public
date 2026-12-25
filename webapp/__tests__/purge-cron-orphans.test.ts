@@ -7,6 +7,8 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/auth/orphan-accounts", () => ({ cleanupOrphanAuthUsers: vi.fn() }));
 
+vi.mock("@/lib/payments/retention", () => ({ cleanupPaymentDetails: vi.fn(async () => ({ deleted: 1, failed: 0 })) }));
+
 import { GET } from "@/app/api/cron/purge/route";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { cleanupOrphanAuthUsers } from "@/lib/auth/orphan-accounts";
@@ -31,7 +33,7 @@ describe("Purge-Cron — verwaiste Auth-Konten", () => {
   it("nennt die Zahl aufgeräumter Konten im Response", async () => {
     vi.mocked(cleanupOrphanAuthUsers).mockResolvedValue({ deleted: 3, failed: 0 });
     const body = await (await GET(req())).json();
-    expect(body).toMatchObject({ ok: true, purged_trips: 2, orphan_accounts_deleted: 3, orphan_accounts_failed: 0 });
+    expect(body).toMatchObject({ ok: true, purged_trips: 2, orphan_accounts_deleted: 3, orphan_accounts_failed: 0, payment_details_deleted: 1 });
   });
 
   it("ein Fehler beim Aufräumen zählt separat und bricht den Purge nicht ab", async () => {

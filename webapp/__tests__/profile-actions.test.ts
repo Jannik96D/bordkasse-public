@@ -178,6 +178,10 @@ function makeExportAdmin(overrides: Record<string, QueryResult> = {}) {
     const result = overrides[table] ?? defaults[table] ?? { data: null, error: null };
     const builder: Record<string, unknown> = {
       select: () => builder,
+      in: (col: string, vals: unknown) => {
+        call.filters.push([col, vals]);
+        return builder;
+      },
       eq: (col: string, val: unknown) => {
         call.filters.push([col, val]);
         return builder;

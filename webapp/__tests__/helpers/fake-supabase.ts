@@ -262,10 +262,11 @@ export function createFakeSupabase(initial: Record<string, Row[]> = {}) {
         tables.transaction_participants = t("transaction_participants").filter((p) => !gone.has(p.transaction_id));
       }
       const keep = t(table).filter((r) => !matches(r));
-      const removed = t(table).length - keep.length;
+      const removedRows = t(table).filter(matches).map((r) => ({ ...r }));
+      const removed = removedRows.length;
       tables[table] = keep;
       writes.push({ table, action, payload: { removed }, filters: filterDesc });
-      return { data: null, error: null };
+      return { data: wantsRows ? removedRows : null, error: null };
     };
 
     b.maybeSingle = () => {

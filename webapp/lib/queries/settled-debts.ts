@@ -5,6 +5,7 @@ export interface SettledPayment {
   from_person_id: string;
   to_person_id: string;
   amount: number;
+  settled_at: string;
 }
 
 /**
@@ -15,7 +16,7 @@ export async function getSettledPayments(tripId: string): Promise<SettledPayment
   const supabase = await readClient();
   const { data, error } = await supabase
     .from("settled_debts")
-    .select("id, from_person_id, to_person_id, amount")
+    .select("id, from_person_id, to_person_id, amount, settled_at")
     .eq("trip_id", tripId)
     .eq("applies", true)
     .order("settled_at");

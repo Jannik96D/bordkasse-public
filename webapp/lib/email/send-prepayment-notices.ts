@@ -1,6 +1,6 @@
 /**
  * Versand der Benachrichtigungen für Reise-Posten und den Anzahlungsplan
- * (PR6). Die Regeln (wer bekommt was, Wero, Fristen) stehen rein und
+ * (PR6). Die Regeln (wer bekommt was, Fristen) stehen rein und
  * getestet in lib/prepayments/notify.ts; hier werden nur Daten geladen,
  * Mails gerendert/verschickt und Pushes additiv hinterhergeschickt.
  *
@@ -40,10 +40,8 @@ import {
   announceRecipients,
   crewDueLabel,
   itemNoticeRecipients,
-  normalizeWeroId,
   trancheShares,
   allocateCoverage,
-  weroIdForItem,
   type ItemNoticeKind,
 } from "@/lib/prepayments/notify";
 import { formatDeDate } from "@/lib/prepayments/dates";
@@ -355,13 +353,12 @@ export async function sendItemAnnouncement(
     if (!loaded.ok) return loadError("Weitere Zahlungen", loaded.message);
     const { trip, item } = loaded.ctx;
 
-    const [oblRes, planRes, paidRes, pendRes] = await Promise.all([
+    const [oblRes, paidRes, pendRes] = await Promise.all([
       supabase
         .from("prepayment_item_obligations")
         .select("person_id, amount")
         .eq("trip_id", args.tripId)
         .eq("item_id", item.id),
-      supabase.from("prepayment_plan").select("wero_id, advancer_person_id").eq("trip_id", args.tripId).maybeSingle(),
       // Bereits bestätigte Zahlungen: die Update-Mail fordert niemanden auf,
       // schon Bezahltes erneut zu zahlen (Grill-Fund P2-1).
       supabase
@@ -388,18 +385,9 @@ export async function sendItemAnnouncement(
     for (const r of pendRes.data ?? []) {
       pendingBy.set(r.person_id as string, (pendingBy.get(r.person_id as string) ?? 0) + Number(r.amount));
     }
-    // Ohne lesbaren Plan einfach keine Wero-ID (Wero ist optional).
-    if (planRes.error) console.error(LOG, "Plan (Wero):", planRes.error.message);
     const soll = (oblRes.data ?? []).map((o) => ({ personId: o.person_id as string, amount: Number(o.amount) }));
     const { crew, payeeId } = announceRecipients({ soll, payeeId: item.payeeId, actorId: args.actorId });
     if (crew.length === 0 && !payeeId) return { ...EMPTY };
-
-    const advancerId = (planRes.data?.advancer_person_id as string | null | undefined) ?? trip.skipperId;
-    const weroId = weroIdForItem({
-      planWeroId: (planRes.data?.wero_id as string | null | undefined) ?? null,
-      advancerId: planRes.data ? advancerId : null,
-      payeeId: item.payeeId,
-    });
 
     const allSollIds = soll.filter((s) => s.amount > 0.005).map((s) => s.personId);
     const people = await loadPeople(
@@ -427,7 +415,6 @@ export async function sendItemAnnouncement(
           return { amount: c.amount, paid: cov.paid, pending: cov.pending };
         })(),
         crewDue,
-        weroId,
         appUrl,
       }),
       push: itemAnnouncedPush({
@@ -559,7 +546,7 @@ export async function sendPlanAnnouncement(
       loadTrip(supabase, args.tripId),
       supabase
         .from("prepayment_plan")
-        .select("total_amount, advancer_person_id, wero_id")
+        .select("total_amount, advancer_person_id")
         .eq("trip_id", args.tripId)
         .maybeSingle(),
       supabase
@@ -603,7 +590,6 @@ export async function sendPlanAnnouncement(
     );
     if (!people.ok) return loadError("Personen", people.message);
     const advancerName = people.name.get(advancerId) ?? "die vorstreckende Person";
-    const weroId = normalizeWeroId(planRes.data.wero_id as string | null);
     const appUrl = prepaymentsUrl(args.tripId);
     const crewDue = (due: string) => crewDueLabel(due, args.todayIso) ?? formatDeDate(due);
     // Zahlungen zählen für ihre Rate, Überschüsse decken offene Raten (netRates,
@@ -646,7 +632,6 @@ export async function sendPlanAnnouncement(
         tripType: trip.tripType,
         total: c.amount,
         tranches: crewRates(c.personId, c.amount),
-        weroId,
         appUrl,
       }),
       push: planAnnouncedPush({

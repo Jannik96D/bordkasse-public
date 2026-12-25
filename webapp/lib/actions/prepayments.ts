@@ -1,7 +1,6 @@
 "use server";
 
 import { z } from "zod";
-import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { ResolvePendingIds, readResolvePendingIds, resolvePendingReports, overflowKeyFor } from "@/lib/prepayments/resolve-pending";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -27,9 +26,9 @@ import {
 import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { calculateObligations } from "@/lib/calc/prepayment-shares";
 import type { PrepaymentMember, PrepaymentCabin } from "@/lib/calc/prepayment-shares";
-import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { INVITE_MAIL_FAILED_MSG, sendInvitationMail } from "@/lib/auth/invite";
 import { withinInviteLimit } from "@/lib/auth/action-rate-limit";
-import { resolveOrigin, appOrigin } from "@/lib/auth/origin";
+import { appOrigin } from "@/lib/auth/origin";
 import { dbErr } from "@/lib/errors";
 import { round2, daysBetween, displayNameFromEmail, formatEuro } from "@/lib/utils";
 
@@ -84,7 +83,7 @@ async function findEarlierSubmit(
 
 export type PrepaymentState =
   | { status: "idle" }
-  | { status: "ok"; duplicate?: boolean }
+  | { status: "ok"; duplicate?: boolean; warning?: string }
   | { status: "error"; message: string; field?: string; keyUsed?: boolean };
 
 // ────────────────────────────────────────────────────────────────────────
@@ -115,7 +114,7 @@ export async function savePrepaymentPlan(
     return { status: "error", message: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
   }
 
-  const { trip_id, split_method, total_amount, advancer_person_id, wero_id, whatsapp_template, cabin_types, obligations } = parsed.data;
+  const { trip_id, split_method, total_amount, advancer_person_id, whatsapp_template, cabin_types, obligations } = parsed.data;
 
   const auth = await requireSkipperOrAdmin(trip_id);
   if (!auth.ok) return { status: "error", message: auth.message };
@@ -221,7 +220,6 @@ export async function savePrepaymentPlan(
         split_method,
         total_amount,
         advancer_person_id: advancer_person_id || null,
-        wero_id: wero_id || null,
         whatsapp_template: whatsapp_template || null,
       },
       { onConflict: "trip_id" },
@@ -1784,6 +1782,7 @@ export async function replaceMember(
   // stünde ohne jede Möglichkeit da, sich je einzuloggen. Der auth_user_id-
   // Check ist retry-sicher: eine bisher unbestätigte Ghost-Person bleibt
   // NULL, bis sie sich tatsächlich einmal einloggt.
+  let inviteWarning: string | undefined;
   if (new_email) {
     const { data: newPersonRow } = await supabase
       .from("persons")
@@ -1792,13 +1791,15 @@ export async function replaceMember(
       .maybeSingle();
     // Slice 10: gleiches Einladungs-Limit wie inviteMember (30/h je Akteur+Törn);
     // bei Überschreitung bleibt die Person angelegt, nur der Link geht nicht raus.
-    if (!newPersonRow?.auth_user_id && (await withinInviteLimit(person.id, trip_id))) {
-      try {
-        const hdrs = await headers();
-        const origin = resolveOrigin(hdrs.get("origin"));
-        await sendInvitationMagicLink(new_email, origin);
-      } catch (e) {
-        console.error("[bordkasse:invite]", e);
+    if (!newPersonRow?.auth_user_id) {
+      const sent =
+        (await withinInviteLimit(person.id, trip_id)) &&
+        (await sendInvitationMail(supabase, {
+          tripId: trip_id, personId: newPersonId, email: new_email, actorPersonId: person.id,
+        }));
+      if (!sent || !sent.ok) {
+        inviteWarning = INVITE_MAIL_FAILED_MSG;
+        console.error("[bordkasse:invite]", sent ? sent.message : "Limit erreicht");
       }
     }
   }
@@ -1824,7 +1825,7 @@ export async function replaceMember(
   revalidatePath(`/trips/${trip_id}/debts`);
   revalidatePath(`/trips/${trip_id}/transactions`);
   revalidatePath(`/trips/${trip_id}`);
-  return { status: "ok" };
+  return inviteWarning ? { status: "ok", warning: inviteWarning } : { status: "ok" };
 }
 
 // ────────────────────────────────────────────────────────────────────────

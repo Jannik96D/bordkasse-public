@@ -41,7 +41,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn() }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMagicLink: vi.fn().mockResolvedValue({ ok: true }) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn().mockResolvedValue({ ok: true }) }));
 vi.mock("@/lib/auth/action-rate-limit", () => ({ withinInviteLimit: vi.fn().mockResolvedValue(true) }));
 vi.mock("@/lib/auth/origin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/origin")>()),
@@ -60,7 +60,7 @@ import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { headers } from "next/headers";
-import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { sendInvitationMail } from "@/lib/auth/invite";
 import { withinInviteLimit } from "@/lib/auth/action-rate-limit";
 
 const mockedPerson = vi.mocked(getCurrentPerson);
@@ -1060,7 +1060,7 @@ describe("replaceMember — Einladungs-Limit (Slice 10)", () => {
     mockedPerson.mockResolvedValue({ id: ACTOR_ID, display_name: "Skipper" } as never);
     mockedAuth.mockResolvedValue({ ok: true, personId: ACTOR_ID } as never);
     vi.mocked(headers).mockResolvedValue(new Map() as never);
-    vi.mocked(sendInvitationMagicLink).mockClear();
+    vi.mocked(sendInvitationMail).mockClear();
     vi.mocked(withinInviteLimit).mockReset();
   });
 
@@ -1070,14 +1070,14 @@ describe("replaceMember — Einladungs-Limit (Slice 10)", () => {
     const res = await replaceMember({ status: "idle" }, replaceFormData({ new_email: "neu@example.com" }));
     expect(res).toEqual({ status: "ok" });
     expect(withinInviteLimit).toHaveBeenCalledWith(ACTOR_ID, TRIP_ID);
-    expect(sendInvitationMagicLink).toHaveBeenCalledTimes(1);
+    expect(sendInvitationMail).toHaveBeenCalledTimes(1);
   });
 
   it("über dem Limit bleibt der Wechsel gespeichert, nur der Link wird nicht verschickt", async () => {
     vi.mocked(withinInviteLimit).mockResolvedValue(false);
     mockedAdminClient.mockReturnValue(makeSupabase([], [CONFIRMED_PAYMENT]) as never);
     const res = await replaceMember({ status: "idle" }, replaceFormData({ new_email: "neu@example.com" }));
-    expect(res).toEqual({ status: "ok" });
-    expect(sendInvitationMagicLink).not.toHaveBeenCalled();
+    expect(res).toEqual({ status: "ok", warning: "x" });
+    expect(sendInvitationMail).not.toHaveBeenCalled();
   });
 });

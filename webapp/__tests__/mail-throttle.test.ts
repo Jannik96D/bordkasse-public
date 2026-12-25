@@ -14,7 +14,7 @@ vi.mock("@/lib/auth/authz", () => ({
   isAdmin: vi.fn(),
 }));
 vi.mock("@/lib/auth/get-current-person", () => ({ getCurrentPerson: vi.fn() }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMagicLink: vi.fn().mockResolvedValue({ ok: true }) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn().mockResolvedValue({ ok: true }) }));
 vi.mock("@/lib/auth/origin", () => ({
   resolveOrigin: vi.fn().mockReturnValue("https://example.test"),
   appOrigin: vi.fn().mockReturnValue("https://example.test"),
@@ -32,7 +32,7 @@ import { INVITE_LIMIT_MESSAGE, inviteGlobalLimitKey, inviteLimitKey } from "@/li
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin, requireMember, requireSkipperOrAdmin } from "@/lib/auth/authz";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
-import { sendInvitationMagicLink } from "@/lib/auth/invite";
+import { sendInvitationMail } from "@/lib/auth/invite";
 import { sendMails } from "@/lib/email/send";
 import { sendPaymentPendingMail } from "@/lib/email/send-payment-pending";
 
@@ -45,7 +45,7 @@ const KEY = "bbbbbbbb-0000-4000-8000-000000000001";
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(sendMails).mockImplementation(async (msgs) => msgs.map(() => ({ ok: true })) as never);
-  vi.mocked(sendInvitationMagicLink).mockResolvedValue({ ok: true } as never);
+  vi.mocked(sendInvitationMail).mockResolvedValue({ ok: true } as never);
 });
 
 // Wie die echte RPC: bucht nur, solange die Schuld noch offen ist.
@@ -91,6 +91,7 @@ describe("toggleDebtSettled — mailt nur beim Wechsel offen → bezahlt", () =>
     });
     vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
     vi.mocked(requireMember).mockResolvedValue({ ok: true, personId: DEBTOR } as never);
+    vi.mocked(requireSkipperOrAdmin).mockResolvedValue({ ok: false, message: "nein" } as never);
     vi.mocked(isAdmin).mockResolvedValue(false);
     return fake;
   }
@@ -139,6 +140,7 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
     fake.onRpc("bump_login_rate_limit", () => ({ data: allow }));
     vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
     vi.mocked(requireMember).mockResolvedValue({ ok: true, personId: DEBTOR } as never);
+    vi.mocked(requireSkipperOrAdmin).mockResolvedValue({ ok: false, message: "nein" } as never);
     vi.mocked(isAdmin).mockResolvedValue(false);
     return fake;
   }
@@ -152,14 +154,14 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
     expect(sendMails).not.toHaveBeenCalled();
   });
 
-  it("zählt unter debt-mail:<Akteur>:<Törn> mit 10 pro Stunde", async () => {
+  it("zählt unter debt-mail:<Akteur>:<Törn> mit 30 pro Stunde", async () => {
     const fake = setup(true);
     await toggleDebtSettled(input);
     const call = fake.rpcCalls.find((c) => c.name === "bump_login_rate_limit");
-    expect(call?.args).toEqual({ p_key: `debt-mail:${DEBTOR}:${TRIP}`, p_max: 10, p_window_seconds: 3600 });
+    expect(call?.args).toEqual({ p_key: `debt-mail:${DEBTOR}:${TRIP}`, p_max: 30, p_window_seconds: 3600 });
   });
 
-  it("der 11. echte Wechsel (bezahlt → offen → bezahlt im Kreis) mailt nicht mehr", async () => {
+  it("der 31. echte Wechsel (bezahlt → offen → bezahlt im Kreis) mailt nicht mehr", async () => {
     const fake = createFakeSupabase({
       trips: [{ id: TRIP, name: "T", start_date: "2026-06-01", end_date: "2026-06-10", skipper_id: CREDITOR, trip_type: "sailing", settlement_announced_at: "2026-06-11T10:00:00Z" }],
       prepayment_plan: [],
@@ -173,13 +175,14 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
     fake.onRpc("bump_login_rate_limit", (args) => ({ data: ++n <= Number(args.p_max) }));
     vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
     vi.mocked(requireMember).mockResolvedValue({ ok: true, personId: DEBTOR } as never);
+    vi.mocked(requireSkipperOrAdmin).mockResolvedValue({ ok: false, message: "nein" } as never);
     vi.mocked(isAdmin).mockResolvedValue(false);
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 32; i++) {
       await toggleDebtSettled(input);
       await toggleDebtSettled({ ...input, settled: false, settlementId: settlementId(fake) });
     }
     const sent = vi.mocked(sendMails).mock.calls.length;
-    expect(sent).toBe(10);
+    expect(sent).toBe(30);
   });
 });
 
@@ -195,6 +198,7 @@ describe("submitSelfPayment — Idempotency-Key", () => {
     vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
     vi.mocked(getCurrentPerson).mockResolvedValue({ id: DEBTOR, display_name: "Anna" } as never);
     vi.mocked(requireMember).mockResolvedValue({ ok: true, personId: DEBTOR } as never);
+    vi.mocked(requireSkipperOrAdmin).mockResolvedValue({ ok: false, message: "nein" } as never);
     return fake;
   }
   function form(key?: string) {
@@ -285,7 +289,7 @@ describe("inviteMember — Limit pro (Akteur, Törn)", () => {
     expect(res).toEqual({ status: "error", message: INVITE_LIMIT_MESSAGE });
     expect(fake.rows("persons")).toHaveLength(0);
     expect(fake.rows("trip_members")).toHaveLength(0);
-    expect(sendInvitationMagicLink).not.toHaveBeenCalled();
+    expect(sendInvitationMail).not.toHaveBeenCalled();
   });
 
   it("zählt unter dem Schlüssel invite:<Akteur>:<Törn> mit 30 pro Stunde", async () => {
@@ -294,7 +298,7 @@ describe("inviteMember — Limit pro (Akteur, Törn)", () => {
     const call = fake.rpcCalls.find((c) => c.name === "bump_login_rate_limit");
     expect(call?.args).toEqual({ p_key: inviteLimitKey(CREDITOR, TRIP), p_max: 30, p_window_seconds: 3600 });
     expect(inviteLimitKey(CREDITOR, TRIP)).toBe(`invite:${CREDITOR}:${TRIP}`);
-    expect(sendInvitationMagicLink).toHaveBeenCalledTimes(1);
+    expect(sendInvitationMail).toHaveBeenCalledTimes(1);
   });
 
   it("zählt zusätzlich global je Akteur (invite:<akteur>, 60/h) und blockiert darüber", async () => {
@@ -357,7 +361,7 @@ describe("updateMember — Einladungs-Limit bei erster E-Mail eines Ghosts", () 
     const res = await updateMember({ status: "idle" }, form());
     expect(res.status).toBe("ok");
     expect(fake.rows("persons_private")).toHaveLength(1);
-    expect(sendInvitationMagicLink).toHaveBeenCalledTimes(1);
+    expect(sendInvitationMail).toHaveBeenCalledTimes(1);
   });
 
   it("über dem Limit bleibt die Adresse gespeichert, der Link wird nicht verschickt", async () => {
@@ -365,7 +369,7 @@ describe("updateMember — Einladungs-Limit bei erster E-Mail eines Ghosts", () 
     const res = await updateMember({ status: "idle" }, form());
     expect(res.status).toBe("ok");
     expect(fake.rows("persons_private")).toHaveLength(1);
-    expect(sendInvitationMagicLink).not.toHaveBeenCalled();
+    expect(sendInvitationMail).not.toHaveBeenCalled();
   });
 });
 

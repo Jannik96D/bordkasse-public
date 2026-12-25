@@ -38,7 +38,7 @@ import { TripVocabProvider } from "@/components/trip-vocab-provider";
 
 const JAN = "aaaaaaaa-0000-4000-8000-000000000001";
 const ANNA = "aaaaaaaa-0000-4000-8000-000000000002";
-const plan = { trip_id: "t", split_method: "gleichmaessig", total_amount: 1000, advancer_person_id: JAN, wero_id: null, whatsapp_template: null } as never;
+const plan = { trip_id: "t", split_method: "gleichmaessig", total_amount: 1000, advancer_person_id: JAN, whatsapp_template: null } as never;
 const tranches = [
   { id: "tr1", trip_id: "t", due_date: "2099-11-10", label: "1. Anzahlung", percent: 40, wero_request_link: null, sort_order: 0 },
   { id: "tr2", trip_id: "t", due_date: "2099-12-10", label: "Endzahlung", percent: 60, wero_request_link: null, sort_order: 1 },

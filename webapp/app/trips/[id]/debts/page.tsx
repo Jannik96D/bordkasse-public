@@ -4,10 +4,15 @@ import { getSettledPayments } from "@/lib/queries/settled-debts";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
-import { formatEuro } from "@/lib/utils";
+import { formatEuro, nowMs } from "@/lib/utils";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { paidRecently, releaseState } from "@/lib/payments/release";
+import { paymentDetailsEnabled } from "@/lib/payments/seal";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
+import { PaymentRelease } from "@/components/payment-release";
+import { PaymentInfo } from "@/components/payment-info";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { DebtCheckbox } from "./debt-checkbox";
 
@@ -33,7 +38,8 @@ export default async function DebtsPage({
 
   const nameById = new Map(members.map((m) => [m.person_id, m.display_name]));
   const name = (personId: string) => nameById.get(personId) ?? (vocab.member === "Crewmitglied" ? "Ehemaliges Crewmitglied" : "Nicht mehr dabei");
-  const mayToggle = (from: string, to: string) => admin || person?.id === from || person?.id === to;
+  const isParty = (from: string, to: string) => person?.id === from || person?.id === to;
+  const mayToggle = (from: string, to: string) => canAnnounce || isParty(from, to);
 
   if (debts.length === 0 && settled.length === 0) {
     return (
@@ -49,6 +55,21 @@ export default async function DebtsPage({
 
   const surplusIncluded = (await getSurpluses(id)).length > 0;
   const total = debts.reduce((a, d) => a + d.amount, 0);
+
+  // Zahlungsdaten: hier nur WER freigegeben hat; den Inhalt holt erst
+  // PaymentInfo per Action (lib/payments/release.ts).
+  const release =
+    settlementAnnounced && person && !trip?.retention_purged_at && members.some((m) => m.person_id === person.id)
+      ? await releaseState(createAdminClient(), id, person.id)
+      : null;
+  const hasLogin = new Set(members.filter((m) => !m.is_ghost).map((m) => m.person_id));
+  const myPayers = person
+    ? debts
+        .filter((d) => d.to_person_id === person.id)
+        .map((d) => ({ id: d.from_person_id, name: d.from_name, amount: d.amount, hasLogin: hasLogin.has(d.from_person_id) }))
+    : [];
+  const now = nowMs();
+  const showsPayment = (from: string, to: string) => from === person?.id && !!release?.releasedToMe.has(to);
 
   return (
     <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
@@ -90,12 +111,17 @@ export default async function DebtsPage({
         )}
       </header>
 
+      {release && (paymentDetailsEnabled() || release.myPayerIds) && (
+        <PaymentRelease tripId={id} payers={myPayers} releasedTo={release.myPayerIds} changed={!!trip?.changes_pending_since} />
+      )}
+
       <ul className="space-y-2" aria-label="Offene Überweisungen">
         {debts.map((d) => (
           <li
             key={`${d.from_person_id}-${d.to_person_id}-${d.amount}`}
-            className="flex items-center gap-3 rounded-md border border-rule bg-paper p-3"
+            className="rounded-md border border-rule bg-paper p-3"
           >
+            <div className="flex items-center gap-3">
             <DebtCheckbox
               tripId={id}
               fromPersonId={d.from_person_id}
@@ -103,6 +129,10 @@ export default async function DebtsPage({
               amount={d.amount}
               initialSettled={false}
               canToggle={settlementAnnounced && mayToggle(d.from_person_id, d.to_person_id)}
+              lockedReason={settlementAnnounced ? undefined : "Abhaken geht, sobald die Abrechnung verschickt ist."}
+              onBehalf={!isParty(d.from_person_id, d.to_person_id)}
+              fromName={d.from_name}
+              toName={d.to_name}
             />
             <div className="flex flex-1 items-center gap-2">
               <span className="font-medium">{d.from_name}</span>
@@ -110,6 +140,10 @@ export default async function DebtsPage({
               <span className="font-medium">{d.to_name}</span>
             </div>
             <span className="font-semibold tabular-nums text-primary">{formatEuro(d.amount)}</span>
+            </div>
+            {showsPayment(d.from_person_id, d.to_person_id) && (
+              <PaymentInfo tripId={id} from={{ debtTo: d.to_person_id }} toName={d.to_name} />
+            )}
           </li>
         ))}
       </ul>
@@ -121,7 +155,8 @@ export default async function DebtsPage({
           </h2>
           <ul className="space-y-2">
             {settled.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-md border border-rule bg-paper-soft p-3 opacity-60">
+              <li key={p.id} className="rounded-md border border-rule bg-paper-soft p-3">
+                <div className="flex items-center gap-3">
                 <DebtCheckbox
                   tripId={id}
                   fromPersonId={p.from_person_id}
@@ -130,13 +165,24 @@ export default async function DebtsPage({
                   settlementId={p.id}
                   initialSettled
                   canToggle={mayToggle(p.from_person_id, p.to_person_id)}
+                  onBehalf={!isParty(p.from_person_id, p.to_person_id)}
+                  fromName={name(p.from_person_id)}
+                  toName={name(p.to_person_id)}
                 />
-                <div className="flex flex-1 items-center gap-2">
+                {/* Blass nur der Text: läge die Deckkraft auf der Zeile, wäre auch der Dialog der Checkbox durchscheinend. */}
+                <div className="flex flex-1 items-center gap-2 opacity-60">
                   <span className="font-medium line-through">{name(p.from_person_id)}</span>
                   <ArrowRight className="h-4 w-4 text-ink-soft" />
                   <span className="font-medium line-through">{name(p.to_person_id)}</span>
                 </div>
-                <span className="font-semibold tabular-nums text-ink-soft line-through">{formatEuro(p.amount)}</span>
+                <span className="font-semibold tabular-nums text-ink-soft line-through opacity-60">{formatEuro(p.amount)}</span>
+                </div>
+                {/* Erst abgehakt, dann überweisen: die Daten bleiben noch kurz sichtbar. */}
+                {showsPayment(p.from_person_id, p.to_person_id) &&
+                  paidRecently(p.settled_at, now) &&
+                  !debts.some((d) => d.from_person_id === p.from_person_id && d.to_person_id === p.to_person_id) && (
+                    <PaymentInfo tripId={id} from={{ debtTo: p.to_person_id }} toName={name(p.to_person_id)} />
+                  )}
               </li>
             ))}
           </ul>

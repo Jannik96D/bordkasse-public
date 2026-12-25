@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { pinAlcoholFlagInStartedTrips } from "@/lib/db/alcohol-pin";
+import { prepaymentSealContext } from "@/lib/payments/prepayment";
+import { openPaymentDetails } from "@/lib/payments/seal";
 import { todayIso } from "@/lib/utils";
 
 const ProfileSchema = z.object({
@@ -104,7 +106,7 @@ export async function exportMyData(): Promise<ExportResult> {
   const me = person.id;
 
   try {
-    const [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo] =
+    const [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo, payment] =
       await Promise.all([
         supabase.from("persons").select("id, display_name, is_alcoholic, created_at").eq("id", me).maybeSingle(),
         supabase.from("persons_private").select("last_name, email").eq("person_id", me).maybeSingle(),
@@ -127,13 +129,14 @@ export async function exportMyData(): Promise<ExportResult> {
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("paid_by", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_from", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_to", me).is("deleted_at", null),
+        supabase.from("trip_payment_details").select("trip_id, purpose, sealed").eq("person_id", me),
       ]);
 
     // Ein unvollständiger DSGVO-Export ist schlimmer als gar keiner: ohne
     // diese Prüfung lieferte z. B. eine fehlende Spalte (Versionsversatz
     // App ↔ DB, siehe Deploy-Reihenfolge Migration 0058) still einen Export
     // ganz ohne Buchungen.
-    const failed = [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo]
+    const failed = [profile, priv, memberships, participations, obligations, itemObligations, payeeItems, paid, creditFrom, creditTo, payment]
       .find((r) => r.error);
     if (failed?.error) throw new Error(failed.error.message);
 
@@ -142,6 +145,11 @@ export async function exportMyData(): Promise<ExportResult> {
       hinweis:
         "Export deiner in der Bordkasse gespeicherten personenbezogenen Daten (DSGVO Art. 20).",
       profil: { ...(profile.data ?? {}), ...(priv.data ?? {}) },
+      zahlungsdaten: ((payment.data ?? []) as { trip_id: string; purpose: string; sealed: string }[]).map((r) => ({
+        trip_id: r.trip_id,
+        zweck: r.purpose === "prepayment" ? "Anzahlung" : "Abrechnung",
+        ...openPaymentDetails(r.purpose === "prepayment" ? prepaymentSealContext(r.trip_id, me) : `${r.trip_id}:${me}`, r.sealed),
+      })),
       mitgliedschaften: memberships.data ?? [],
       buchungen_bezahlt: paid.data ?? [],
       gutschriften_von_mir: creditFrom.data ?? [],
