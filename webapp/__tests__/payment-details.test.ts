@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -12,10 +14,13 @@ import { buildDebtPayment } from "@/lib/email/payment-options";
 import {
   epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl,
 } from "@/lib/payments/details";
+import { openPaymentDetails, sealPaymentDetails } from "@/lib/payments/seal";
 import { getPaymentDetails } from "@/lib/payments/store";
 import { payableDebts } from "@/lib/payments/visible";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createFakeSupabase } from "./helpers/fake-supabase";
+
+process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-schluessel";
 
 const IBAN = "DE89370400440532013000"; // offizielles Beispiel
 const ME = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -119,7 +124,9 @@ describe("savePaymentDetails", () => {
     const f = setup();
     const res = await savePaymentDetails({ status: "idle" }, form({ iban: "de89 3704 0044 0532 0130 00", account_holder: "Anna  Müller", paypal: "@annaM", person_id: "fremd" }));
     expect(res).toEqual({ status: "ok", cleared: false });
-    expect(f.rows("person_payment_details")).toMatchObject([{ person_id: ME, iban: IBAN, account_holder: "Anna Müller", paypal_handle: "annaM" }]);
+    expect(f.rows("person_payment_details").map((r) => r.person_id)).toEqual([ME]);
+    expect(JSON.stringify(f.rows("person_payment_details"))).not.toMatch(/DE89|annaM|Müller/);
+    expect((await getPaymentDetails(f.client as never, [ME])).get(ME)).toEqual({ iban: IBAN, accountHolder: "Anna Müller", paypalHandle: "annaM", weroId: null });
   });
   it.each([
     [{ iban: "DE00", account_holder: "Anna" }, "iban"],
@@ -134,10 +141,10 @@ describe("savePaymentDetails", () => {
   it("nur Wero ist erlaubt", async () => {
     const f = setup();
     expect(await savePaymentDetails({ status: "idle" }, form({ wero: "0151 12345678" }))).toEqual({ status: "ok", cleared: false, wero: "+4915112345678" });
-    expect(f.rows("person_payment_details")).toMatchObject([{ person_id: ME, wero_id: "+4915112345678", iban: null, account_holder: null }]);
+    expect((await getPaymentDetails(f.client as never, [ME])).get(ME)).toMatchObject({ weroId: "+4915112345678", iban: null, accountHolder: null });
   });
   it("leere Felder löschen nur den eigenen Eintrag", async () => {
-    const f = setup([{ person_id: ME, iban: IBAN }, { person_id: "other", iban: IBAN }]);
+    const f = setup([{ person_id: ME, sealed: "x" }, { person_id: "other", sealed: "x" }]);
     expect(await savePaymentDetails({ status: "idle" }, form({}))).toEqual({ status: "ok", cleared: true });
     expect(f.rows("person_payment_details").map((r) => r.person_id)).toEqual(["other"]);
   });
@@ -174,7 +181,7 @@ describe("Zahlungsdaten in der Abrechnungsmail", () => {
 });
 
 it("getPaymentDetails: ein Lesefehler liefert eine leere Map statt zu werfen", async () => {
-  const f = createFakeSupabase({ person_payment_details: [{ person_id: ME, iban: IBAN }] });
+  const f = createFakeSupabase({ person_payment_details: [{ person_id: ME, sealed: sealPaymentDetails(ME, details) }] });
   f.failOn({ table: "person_payment_details", action: "select" });
   expect((await getPaymentDetails(f.client as never, [ME])).size).toBe(0);
 });
@@ -192,4 +199,48 @@ describe("payableDebts: wessen Zahlungsdaten sind sichtbar?", () => {
   ])("nichts für: %s", (_n, o) => expect(payableDebts({ ...base, ...o }).visible).toEqual([]));
   it("nach einer Änderung erst wieder mit der Update-Mail", () =>
     expect(payableDebts({ ...base, changesPendingSince: "2026-06-12" })).toEqual({ visible: [], waitingForUpdate: true }));
+});
+
+describe("Verschlüsselung", () => {
+  it("öffnet nur den unveränderten Inhalt derselben Person mit demselben Schlüssel", () => {
+    const sealed = sealPaymentDetails(ME, details)!;
+    expect(sealed).toMatch(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$/); // wie der DB-CHECK
+    expect(openPaymentDetails(ME, sealed)).toEqual(details);
+    expect(openPaymentDetails("andere-person", sealed)).toBeNull();
+    const [v, iv, tag, body] = sealed.split(".");
+    expect(openPaymentDetails(ME, [v, iv, tag, (body[0] === "A" ? "B" : "A") + body.slice(1)].join("."))).toBeNull();
+    expect(openPaymentDetails(ME, "DE89370400440532013000")).toBeNull();
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "anderer");
+    expect(openPaymentDetails(ME, sealed)).toBeNull();
+    vi.unstubAllEnvs();
+  });
+  it("ohne Schlüssel wird nicht gespeichert", () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    expect(sealPaymentDetails(ME, details)).toBeNull();
+    vi.unstubAllEnvs();
+  });
+  it("gleiche Daten ergeben nie denselben Text", () =>
+    expect(sealPaymentDetails(ME, details)).not.toBe(sealPaymentDetails(ME, details)));
+});
+
+/**
+ * Feste Vorgabe: Zahlungsdaten sieht nur die Person selbst und wer ihr Geld
+ * schickt. Wer hier eine Stelle ergänzt, muss genau das dort sicherstellen.
+ */
+it("Zahlungsdaten werden nur an den bekannten Stellen gelesen", () => {
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);
+  const readers = [...files("app"), ...files("lib"), ...files("components")]
+    .filter((f) => /\b(getPaymentDetails|readPaymentDetails|openPaymentDetails)\(/.test(readFileSync(f, "utf8")))
+    .map((f) => f.replaceAll("\\", "/"));
+  expect(readers.sort()).toEqual([
+    "app/profile/actions.ts", // eigener Datenexport
+    "app/profile/page.tsx", // eigenes Profil
+    "app/trips/[id]/debts/page.tsx", // zahlende Person (payableDebts)
+    "lib/actions/settlement.ts", // Abrechnungsmail, nur „du zahlst“-Zeilen
+    "lib/payments/seal.ts",
+    "lib/payments/store.ts",
+    "lib/settlement-reminders.ts", // Erinnerung an zahlende Personen
+  ]);
 });

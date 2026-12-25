@@ -4,10 +4,12 @@ vi.mock("@/lib/email/send", () => ({ sendMails: vi.fn() }));
 vi.mock("@/lib/notify/web-push", () => ({ sendPushToPersons: vi.fn() }));
 
 import { sendMails } from "@/lib/email/send";
+import { sealPaymentDetails } from "@/lib/payments/seal";
 import { sendPushToPersons } from "@/lib/notify/web-push";
 import { debtReminderDue, runDebtReminders } from "@/lib/settlement-reminders";
 import { createFakeSupabase, type Row } from "./helpers/fake-supabase";
 
+process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-schluessel";
 const NOW = Date.parse("2026-07-20T07:00:00Z");
 const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
 const debt = (from: string, to: string, amount: number) => ({
@@ -21,7 +23,10 @@ function setup(trip: Row = {}, debts = [debt("Ben", "Anna", 50), debt("Carl", "A
       settlement_mail_sent_at: ago(8), last_settlement_resend_at: null, debt_reminded_at: null, retention_purged_at: null, changes_pending_since: null, ...trip,
     }],
     persons_private: [{ person_id: "Anna", email: "anna@example.test" }, { person_id: "Ben", email: "ben@example.test" }],
-    person_payment_details: [{ person_id: "Anna", account_holder: "Anna M", iban: "DE89370400440532013000", paypal_handle: null }],
+    person_payment_details: [{
+      person_id: "Anna",
+      sealed: sealPaymentDetails("Anna", { accountHolder: "Anna M", iban: "DE89370400440532013000", paypalHandle: null, weroId: null }),
+    }],
     trip_members: [],
   });
   f.onRpc("simplify_debts", () => ({ data: debts }));

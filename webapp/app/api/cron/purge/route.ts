@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyCronAuth } from "@/lib/auth/cron-auth";
 import { cleanupOrphanAuthUsers } from "@/lib/auth/orphan-accounts";
+import { cleanupPaymentDetails } from "@/lib/payments/retention";
 
 /**
  * Cron-Endpoint für die DSGVO-Datenlöschung.
@@ -72,12 +73,17 @@ export async function GET(request: NextRequest) {
     console.error(`[bordkasse:purge] ${orphanFailed} verwaiste Auth-Konto-Aufräumung(en) fehlgeschlagen.`);
   }
 
+  // Zahlungsdaten löschen, die keine Abrechnung mehr braucht (0069). Wirft nie.
+  const payment = await cleanupPaymentDetails(supabase);
+
   return NextResponse.json({
     ok: true,
     purged_trips: purged,
     failed_trips: failed,
     orphan_accounts_deleted: orphanDeleted,
     orphan_accounts_failed: orphanFailed,
+    payment_details_deleted: payment.deleted,
+    payment_details_failed: payment.failed,
     ranAt: new Date().toISOString(),
   });
 }

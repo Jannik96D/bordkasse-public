@@ -26,8 +26,14 @@ vi.mock("@/lib/queries/balances", () => ({
 
 import { announceSettlement } from "@/lib/actions/settlement";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { sealPaymentDetails } from "@/lib/payments/seal";
 import { sendMails } from "@/lib/email/send";
 import { createFakeSupabase } from "./helpers/fake-supabase";
+
+process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-schluessel";
+const sealed = (id: string, accountHolder: string, iban: string) => ({
+  person_id: id, sealed: sealPaymentDetails(id, { accountHolder, iban, paypalHandle: null, weroId: null }),
+});
 
 describe("announceSettlement — Saldo vs. Zahlungsplan", () => {
   it("nennt 30 € Bordkasse-Saldo (= Zahlungsplan) und 100 € Posten getrennt", async () => {
@@ -57,8 +63,8 @@ describe("announceSettlement — Zahlungsdaten", () => {
       trip_members: [{ trip_id: "t", person_id: "anna" }, { trip_id: "t", person_id: "ben" }],
       persons_private: [{ person_id: "anna", email: "anna@example.test" }, { person_id: "ben", email: "ben@example.test" }],
       person_payment_details: [
-        { person_id: "anna", account_holder: "Anna", iban: "GB82WEST12345698765432", paypal_handle: null },
-        { person_id: "ben", account_holder: "Ben", iban: "DE89370400440532013000", paypal_handle: null },
+        sealed("anna", "Anna", "GB82WEST12345698765432"),
+        sealed("ben", "Ben", "DE89370400440532013000"),
       ],
       audit_log: [],
     });

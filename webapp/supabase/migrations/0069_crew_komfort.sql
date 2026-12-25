@@ -26,18 +26,15 @@ ALTER TABLE transactions ADD CONSTRAINT tx_deleted_pool
 -- FK auf persons_private mit CASCADE: admin_delete_person_data löscht die
 -- persons_private-Zeile (die persons-Zeile bleibt anonymisiert stehen) und
 -- nimmt die Zahlungsdaten damit automatisch mit.
+-- Der Inhalt ist verschlüsselt (lib/payments/seal.ts), der Schlüssel liegt nur
+-- in der App: Backups und Datenbankzugriffe zeigen keine IBAN. Gelöscht wird,
+-- sobald nach der Abrechnung alle gezahlt haben (lib/payments/retention.ts).
 CREATE TABLE IF NOT EXISTS person_payment_details (
-  person_id      UUID PRIMARY KEY REFERENCES persons_private(person_id) ON DELETE CASCADE,
-  account_holder TEXT,
-  iban           TEXT,
-  paypal_handle  TEXT,
-  -- Handynummer (+49…) oder E-Mail-Adresse, unter der die Person bei Wero ist.
-  wero_id        TEXT,
-  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT ppd_iban   CHECK (iban IS NULL OR iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$'),
-  CONSTRAINT ppd_holder CHECK (iban IS NULL OR account_holder IS NOT NULL),
-  CONSTRAINT ppd_paypal CHECK (paypal_handle IS NULL OR paypal_handle ~ '^[A-Za-z0-9]{1,20}$'),
-  CONSTRAINT ppd_wero   CHECK (wero_id IS NULL OR wero_id ~ '^(\+[0-9]{8,15}|[^[:space:]@]+@[^[:space:]@]+)$')
+  person_id  UUID PRIMARY KEY REFERENCES persons_private(person_id) ON DELETE CASCADE,
+  sealed     TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Gürtel gegen versehentlichen Klartext.
+  CONSTRAINT ppd_sealed CHECK (sealed ~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$')
 );
 ALTER TABLE person_payment_details ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON person_payment_details FROM PUBLIC, anon, authenticated;

@@ -55,7 +55,7 @@ export function PaymentDetailsBlock({
       <h2 className="text-sm font-semibold text-primary">Zahlungsdaten</h2>
       <p className="mt-1 text-xs text-ink-soft">
         Alles freiwillig, ein Weg genügt. Wer dir laut einer verschickten Abrechnung Geld schuldet, sieht diese Angaben in der App
-        und in der Abrechnungsmail.
+        und in der Abrechnungsmail. Sobald alle an dich gezahlt haben, löscht die App sie von selbst.
       </p>
       <form action={formAction} className="mt-4 space-y-4">
         {field("wero", "Wero", "Handynummer oder E-Mail-Adresse, mit der du bei Wero angemeldet bist", {

@@ -59,8 +59,10 @@ export default function DatenschutzPage() {
               <strong>Zahlungsdaten (freiwillig)</strong>: Wero-Kontakt
               (Handynummer oder E-Mail-Adresse), IBAN mit Kontoinhaber und PayPal.Me-Name, wenn du sie im Profil hinterlegst. Sehen kann sie, wer dir
               laut einer verschickten Abrechnung Geld schuldet: in der App und in der
-              Abrechnungs- oder Erinnerungsmail. Du kannst sie jederzeit löschen, mit
-              deinem Konto werden sie ebenfalls gelöscht.
+              Abrechnungs- oder Erinnerungsmail. Gespeichert werden sie verschlüsselt. Sobald nach
+              einer Abrechnung alle an dich gezahlt haben, löscht die App sie automatisch.
+              Du kannst sie auch jederzeit selbst löschen. In bereits verschickten Mails
+              bleiben sie stehen.
             </li>
             <li>
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion

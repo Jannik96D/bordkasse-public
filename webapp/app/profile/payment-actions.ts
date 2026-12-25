@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
+import { sealPaymentDetails } from "@/lib/payments/seal";
 import { isValidIban, normalizeIban, normalizePaypal, normalizeWero } from "@/lib/payments/details";
 
 export type PaymentDetailsState =
@@ -68,19 +69,21 @@ export async function savePaymentDetails(
     return { status: "ok", cleared: true };
   }
 
+  const sealed = sealPaymentDetails(person.id, {
+    accountHolder: iban ? holder : null,
+    iban,
+    paypalHandle: paypal,
+    weroId: wero,
+  });
+  if (!sealed) {
+    console.error("[bordkasse:payment] Schlüssel fehlt, nichts gespeichert");
+    return failed;
+  }
   const { error } = await supabase.from("person_payment_details").upsert(
-    {
-      person_id: person.id,
-      iban,
-      account_holder: iban ? holder : null,
-      paypal_handle: paypal,
-      wero_id: wero,
-      updated_at: new Date().toISOString(),
-    },
+    { person_id: person.id, sealed, updated_at: new Date().toISOString() },
     { onConflict: "person_id" },
   );
   if (error) {
-    // Nur der Code: die Postgres-Meldung kann die IBAN enthalten.
     console.error("[bordkasse:db] payment details upsert:", error.code ?? "unbekannt");
     return failed;
   }
