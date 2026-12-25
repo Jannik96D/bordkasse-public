@@ -24,8 +24,9 @@ export function PaymentFields({
   useEffect(() => {
     if (failedField) document.getElementById(`pay-${failedField}`)?.focus();
   }, [state, failedField]);
-  // Mit Feld wird die Meldung beim Fokus vorgelesen (aria-describedby), sonst als alert.
-  const errorText = message && <p id="pay-error" className="mt-1 text-sm text-danger" role={errorField ? undefined : "alert"}>{message}</p>;
+  // Immer als alert: Liegt der Fokus beim Absenden schon auf dem Feld (Enter), löst
+  // focus() nichts aus, und die Meldung bliebe für Screenreader stumm.
+  const errorText = message && <p id="pay-error" className="mt-1 text-sm text-danger" role="alert">{message}</p>;
   const field = (name: keyof OwnDetails, label: string, hint: string | null, extra: React.ComponentProps<"input">) => (
     <div>
       <label htmlFor={`pay-${name}`} className="block font-medium">
