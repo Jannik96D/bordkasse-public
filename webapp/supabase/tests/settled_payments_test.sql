@@ -1,7 +1,7 @@
 -- 0068: abgehakte Zahlungen zählen als echte Zahlung.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(23);
+SELECT plan(24);
 
 INSERT INTO persons(id, display_name) VALUES
   ('64640000-0000-4000-8000-000000000001', 'Anna'),
@@ -131,7 +131,7 @@ INSERT INTO transactions(trip_id, type, date, description, amount, credit_from, 
 INSERT INTO transactions(trip_id, type, date, description, amount, paid_by, split_type)
   VALUES ('64650000-0000-4000-8000-000000000040', 'expense', '2026-06-02', 'Essen', 100, pg_temp.p(3), 'equal');
 SELECT ok(all_debts_settled('64650000-0000-4000-8000-000000000040'), 'mit Ausgaben verrechnet');
-SELECT admin_delete_person_data(pg_temp.p(4));
+SELECT is(admin_delete_person_data(pg_temp.p(4)), 'ok', 'Konto gelöscht (verrechnet)');
 SELECT ok(all_debts_settled('64650000-0000-4000-8000-000000000040'), 'bleibt nach Kontolöschung ausgeglichen');
 
 -- Wer nicht in der Anzahlung ist, trägt die Anbieter-Überweisung nicht mit.
