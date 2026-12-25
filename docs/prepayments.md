@@ -420,8 +420,8 @@ teilnimmt (z. B. bucht jemand den Flug selbst). Nur sie bekommen ein Soll; wer
 später dazukommt, ist nicht automatisch dabei. Wer schon gezahlt hat und
 abgewählt wird, behält eine 0-€-Zeile, damit der Betrag verrechnet wird.
 
-**Deploy:** Trockenlauf, dann Migration 0068 und App-Redeploy direkt
-hintereinander. Ablauf in [`self-hosting.md`](self-hosting.md), Abschnitt
+**Deploy:** Trockenlauf, dann der `app-update`-PR im Infra-Repo (bringt Migration
+0068 und App zusammen). Ablauf in [`self-hosting.md`](self-hosting.md), Abschnitt
 „Migration 0068".
 
 ### Mehrere Zahlungen für eine Tranche

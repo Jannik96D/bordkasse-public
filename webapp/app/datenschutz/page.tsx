@@ -120,10 +120,9 @@ export default function DatenschutzPage() {
             <li>
               <strong>Datenbank, Login und Anwendung</strong>: betrieben auf einem gemieteten
               Server in Deutschland. Rechenzentrumsbetreiber ist die Hetzner Online GmbH,
-              Industriestr. 25, 91710 Gunzenhausen. Administration des Servers und
-              verschlüsselte Sicherungskopien übernimmt ein von uns beauftragter
-              Dienstleister in Deutschland. Für Datenbank, Login, Anwendung und
-              Sicherungskopien findet keine Übermittlung in Drittländer statt.
+              Industriestr. 25, 91710 Gunzenhausen. Die Administration übernimmt ein von uns
+              beauftragter Dienstleister in Deutschland. Für Datenbank, Login und Anwendung
+              findet keine Übermittlung in Drittländer statt.
               Datenschutzerklärung:{" "}
               <a
                 href="https://www.hetzner.com/de/legal/privacy-policy/"
@@ -133,6 +132,11 @@ export default function DatenschutzPage() {
               >
                 hetzner.com/de/legal/privacy-policy
               </a>
+            </li>
+            <li>
+              <strong>Sicherungskopien</strong>: Einmal täglich wird die gesamte Datenbank
+              gesichert, vor der Übertragung verschlüsselt (AES-256) und beim
+              US-amerikanischen Anbieter Backblaze (Backblaze B2) gespeichert.
             </li>
             <li>
               <strong>E-Mail-Versand</strong>: eigener Mailserver bei whost.dev (Deutschland)

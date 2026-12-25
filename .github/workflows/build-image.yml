@@ -1,19 +1,17 @@
 # Baut das App-Image auf GitHub statt auf dem Produktionsserver und legt es in
 # ghcr.io ab. Hintergrund: Der Next-Build hat web-1 am 2026-11-26 mehrfach
-# eingefroren (RAM). Coolify zieht danach nur noch das fertige Image
-# (Build Pack „Docker Image“) — siehe docs/self-hosting.md, Abschnitt „Image aus
-# GitHub Actions“.
+# eingefroren (RAM). Der k3s-Cluster zieht nur noch das fertige Image
+# (NicoWde/infra-bordkasse, Workflow „app-update“).
 #
 # Die NEXT_PUBLIC_*-Werte sind öffentlich (stehen im ausgelieferten JS) und liegen
 # deshalb als Repository-VARIABLEN, nicht als Secrets. Geheimnisse (Service-Role-Key,
-# SMTP, CRON_SECRET) gehören NICHT ins Image — sie kommen zur Laufzeit aus Coolify.
+# SMTP, CRON_SECRET) gehören NICHT ins Image — sie kommen zur Laufzeit aus OpenBao.
 #
 # ⚠️ Alle NEXT_PUBLIC_*-Werte (NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY,
 # NEXT_PUBLIC_APP_ORIGIN, optional NEXT_PUBLIC_VAPID_PUBLIC_KEY) MÜSSEN hier als
 # GitHub-Repository-Variablen gesetzt sein (Settings → Secrets and variables → Actions →
-# Variables). „Available at Buildtime“-Werte in Coolify sind seit der Umstellung auf
-# Dockerfile.image wirkungslos. Änderung eines Werts = Variable anpassen, Workflow neu
-# laufen lassen (neues Image) UND in Coolify neu deployen.
+# Variables). Änderung eines Werts = Variable anpassen, Workflow neu laufen lassen
+# (neues Image) UND im Infra-Repo „app-update“ starten und den PR mergen.
 name: Image bauen
 
 on:

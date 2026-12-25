@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 #
+# HISTORISCH: läuft seit dem 18.12.2026 nicht mehr. Das Backup macht die Plattform
+# (docs/self-hosting.md, Abschnitt „Backup").
+#
 # Nächtliches Backup der Bordkasse-Datenbank.
 #
 # ⚠️ Dieses Skript läuft INNERHALB des `db`-Containers, nicht auf dem Host.
