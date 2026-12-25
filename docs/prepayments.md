@@ -53,7 +53,7 @@ prepayment_plan
   total_amount       NUMERIC(10,2)  -- Gesamt-Anzahlungssumme (z.B. Yacht-Charter-Preis)
   advancer_person_id UUID NULL REFERENCES persons(id) ON DELETE SET NULL
                                     -- Wer streckt vor? NULL = Trip-Skipper als Fallback. (Migration 0024)
-  wero_id            TEXT           -- Wero-ID des Vorstreckers (Mobil/E-Mail), optional pro Trip
+  wero_id            TEXT           -- Wero-Kontakt der vorstreckenden Person (Handynummer/E-Mail; eine „Wero-ID“ gibt es nicht), optional pro Trip
   whatsapp_template  TEXT           -- Editierbare Vorlage mit Platzhaltern
 
 -- Nur wenn split_method = 'kojen': Kojentypen mit Preis pro Person

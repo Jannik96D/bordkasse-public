@@ -131,7 +131,7 @@ describe("Alle Zahlungs-Mails: gleiches Gerüst", () => {
             expect(withoutNote.toLowerCase(), m.subject).not.toContain("wero");
           }
         } else {
-          for (const name of shareMails) expect(mails[name].text, name).toContain("Wero-ID (Jannik): WERO-1");
+          for (const name of shareMails) expect(mails[name].text, name).toContain("Wero-Kontakt von Jannik: WERO-1");
         }
       });
     }

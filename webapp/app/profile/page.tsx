@@ -59,6 +59,7 @@ export default async function ProfilePage() {
         iban={payment?.iban ? formatIban(payment.iban) : ""}
         accountHolder={payment?.accountHolder ?? ""}
         paypal={payment?.paypalHandle ?? ""}
+        wero={payment?.weroId ?? ""}
       />
 
       <NotificationBlock />

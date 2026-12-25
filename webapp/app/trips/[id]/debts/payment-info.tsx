@@ -1,9 +1,10 @@
 "use client";
 
-import { Copy, ExternalLink } from "lucide-react";
+import { ChevronDown, Copy, ExternalLink } from "lucide-react";
 import { useToast } from "@/components/toast-provider";
 
 export type PaymentInfoData = {
+  weroId: string | null;
   accountHolder: string | null;
   /** Mit Leerzeichen, nur zur Anzeige. */
   ibanFormatted: string | null;
@@ -16,7 +17,7 @@ export type PaymentInfoData = {
   qr: string | null;
 };
 
-/** „So zahlst du": IBAN, PayPal und GiroCode der empfangenden Person. */
+/** „So zahlst du": Wero, IBAN, PayPal und GiroCode der empfangenden Person. */
 export function PaymentInfo({ toName, data }: { toName: string; data: PaymentInfoData }) {
   const { show } = useToast();
   const copy = async (label: string, value: string) => {
@@ -46,18 +47,25 @@ export function PaymentInfo({ toName, data }: { toName: string; data: PaymentInf
   );
 
   return (
-    <details className="mt-3 w-full rounded-md bg-paper-soft">
-      <summary className="flex min-h-touch cursor-pointer items-center px-3 text-sm font-medium text-primary">
+    <details className="group mt-3 w-full rounded-md bg-paper-soft">
+      <summary className="flex min-h-touch cursor-pointer items-center justify-between px-3 text-sm font-medium text-primary">
         So zahlst du an {toName}
+        <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
       <div className="space-y-3 border-t border-rule px-3 pb-3 pt-2 text-sm">
-        {data.iban && (
+        {(data.weroId || data.iban) && (
           <dl className="space-y-1">
-            {data.accountHolder && row("Empfänger", data.accountHolder, data.accountHolder)}
-            {row("IBAN", data.ibanFormatted ?? data.iban, data.iban)}
+            {data.weroId && row("Wero", data.weroId, data.weroId)}
+            {data.iban && data.accountHolder && row("Empfänger", data.accountHolder, data.accountHolder)}
+            {data.iban && row("IBAN", data.ibanFormatted ?? data.iban, data.iban)}
             {row("Betrag", `${data.amount} €`, data.amount)}
             {row("Verwendungszweck", data.reference, data.reference)}
           </dl>
+        )}
+        {data.weroId && (
+          <p className="text-xs text-ink-soft">
+            Wero: In deiner Banking-App „Wero“ öffnen und die Nummer oder Adresse einfügen.
+          </p>
         )}
         {data.paypalUrl && (
           <a

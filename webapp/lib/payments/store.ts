@@ -18,15 +18,20 @@ export async function getPaymentDetails(supabase: Admin, personIds: string[]): P
   try {
     const { data, error } = await supabase
       .from("person_payment_details")
-      .select("person_id, account_holder, iban, paypal_handle")
+      .select("person_id, account_holder, iban, paypal_handle, wero_id")
       .in("person_id", ids);
     if (error) {
       console.error("[bordkasse:db] person_payment_details:", error.code ?? "unbekannt");
       return map;
     }
     for (const r of data ?? []) {
-      if (!r.iban && !r.paypal_handle) continue;
-      map.set(r.person_id, { accountHolder: r.account_holder, iban: r.iban, paypalHandle: r.paypal_handle });
+      if (!r.iban && !r.paypal_handle && !r.wero_id) continue;
+      map.set(r.person_id, {
+        accountHolder: r.account_holder,
+        iban: r.iban,
+        paypalHandle: r.paypal_handle,
+        weroId: r.wero_id ?? null,
+      });
     }
   } catch {
     console.error("[bordkasse:db] person_payment_details: nicht lesbar");

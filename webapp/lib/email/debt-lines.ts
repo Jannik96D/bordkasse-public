@@ -2,6 +2,7 @@
 import { escapeHtml, fmtEuro } from "./mail-shell";
 
 export type DebtPayment = {
+  weroId: string | null;
   accountHolder: string | null;
   /** Formatiert mit Leerzeichen. */
   iban: string | null;
@@ -24,9 +25,10 @@ function paymentHtml(p: DebtPayment): string {
   const row = (label: string, value: string) =>
     `<div style="margin-top:4px;"><span style="color:#587EA8;">${label}:</span> ${value}</div>`;
   const parts = [
+    p.weroId ? row("Wero", escapeHtml(p.weroId)) : "",
     p.accountHolder ? row("Empfänger", escapeHtml(p.accountHolder)) : "",
     p.iban ? row("IBAN", `<span style="white-space:nowrap;">${escapeHtml(p.iban)}</span>`) : "",
-    p.iban || p.paypalUrl ? row("Verwendungszweck", escapeHtml(p.reference)) : "",
+    p.weroId || p.iban || p.paypalUrl ? row("Verwendungszweck", escapeHtml(p.reference)) : "",
     p.paypalUrl
       ? `<div style="margin-top:8px;"><a href="${escapeHtml(p.paypalUrl)}" style="color:#114884;text-decoration:underline;">Mit PayPal zahlen</a></div>`
       : "",
@@ -60,8 +62,9 @@ export function renderDebtText(debts: DebtItem[]): string {
       if (d.direction === "receives") return `  • ${d.counterparty_name} zahlt dir ${fmtEuro(d.amount)}`;
       const lines = [`  • Du zahlst ${fmtEuro(d.amount)} an ${d.counterparty_name}`];
       const p = d.payment;
+      if (p?.weroId) lines.push(`    Wero: ${p.weroId}`);
       if (p?.iban) lines.push(`    Empfänger: ${p.accountHolder}`, `    IBAN: ${p.iban}`);
-      if (p?.iban || p?.paypalUrl) lines.push(`    Verwendungszweck: ${p.reference}`);
+      if (p?.weroId || p?.iban || p?.paypalUrl) lines.push(`    Verwendungszweck: ${p.reference}`);
       if (p?.paypalUrl) lines.push(`    PayPal: ${p.paypalUrl}`);
       return lines.join("\n");
     })

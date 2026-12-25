@@ -3,12 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
-import { isValidIban, normalizeIban, normalizePaypal } from "@/lib/payments/details";
+import { isValidIban, normalizeIban, normalizePaypal, normalizeWero } from "@/lib/payments/details";
 
 export type PaymentDetailsState =
   | { status: "idle" }
   | { status: "ok"; cleared: boolean }
-  | { status: "error"; message: string; field?: "iban" | "account_holder" | "paypal" };
+  | { status: "error"; message: string; field?: "wero" | "iban" | "account_holder" | "paypal" };
 
 /** Eigene Zahlungsdaten speichern. Immer nur für die angemeldete Person. */
 export async function savePaymentDetails(
@@ -25,6 +25,15 @@ export async function savePaymentDetails(
   const iban = normalizeIban(text("iban"));
   const holder = text("account_holder").replace(/\s+/g, " ");
   const paypal = normalizePaypal(text("paypal"));
+  const wero = normalizeWero(text("wero"));
+
+  if (wero === undefined) {
+    return {
+      status: "error",
+      field: "wero",
+      message: "Bitte gib eine Handynummer (z. B. 0151 12345678) oder eine E-Mail-Adresse ein.",
+    };
+  }
 
   if (iban && !isValidIban(iban)) {
     return { status: "error", field: "iban", message: "Diese IBAN stimmt nicht. Bitte prüfe sie auf Tippfehler." };
@@ -49,7 +58,7 @@ export async function savePaymentDetails(
     message: "Zahlungsdaten konnten nicht gespeichert werden. Bitte erneut versuchen.",
   };
 
-  if (!iban && !paypal) {
+  if (!iban && !paypal && !wero) {
     const { error } = await supabase.from("person_payment_details").delete().eq("person_id", person.id);
     if (error) {
       console.error("[bordkasse:db] payment details delete:", error.code ?? "unbekannt");
@@ -65,6 +74,7 @@ export async function savePaymentDetails(
       iban,
       account_holder: iban ? holder : null,
       paypal_handle: paypal,
+      wero_id: wero,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "person_id" },

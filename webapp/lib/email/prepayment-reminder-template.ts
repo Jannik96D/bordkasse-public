@@ -71,7 +71,7 @@ export function renderPrepaymentReminderMail(p: PrepaymentReminderParams): {
     facts,
     how: howToPayBlock({ payeeName: p.advancerName, weroId, purpose: `Anzahlung ${p.tripName}` }),
     hint: weroId
-      ? "Wero bietet aktuell keine öffentliche Schnittstelle für Klick-Links. Bitte die Wero-ID in deiner Wero-App als Empfänger eingeben und Betrag + Verwendungszweck manuell übernehmen."
+      ? "So zahlst du mit Wero: In deiner Banking-App „Wero“ öffnen, die Handynummer oder E-Mail-Adresse von oben eingeben, dann Betrag und Verwendungszweck übernehmen."
       : null,
   });
 }

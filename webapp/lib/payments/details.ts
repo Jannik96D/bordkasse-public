@@ -8,6 +8,8 @@ export interface PaymentDetails {
   /** Ohne Leerzeichen, Großbuchstaben. */
   iban: string | null;
   paypalHandle: string | null;
+  /** Handynummer (+49…) oder E-Mail-Adresse. */
+  weroId: string | null;
 }
 
 /** Leerzeichen raus, groß. Leer → null. */
@@ -44,6 +46,24 @@ export function normalizePaypal(raw: string): string | null | undefined {
   // PayPal-Adresse abschneiden, sonst bleibt das Fragezeichen ein Fehler.
   const m = /^(?:(?:https?:\/\/)?(?:www\.)?(?:paypal\.me|paypal\.com\/paypalme)\/([A-Za-z0-9]{1,20})\/?(?:[?#].*)?|@?([A-Za-z0-9]{1,20}))$/i.exec(v);
   return m ? (m[1] ?? m[2]) : undefined;
+}
+
+/**
+ * Wero findet Personen über Handynummer oder E-Mail-Adresse. Nummern werden
+ * international gespeichert („0151 …" → „+49151…"), damit sie auch bei einer
+ * Crew aus mehreren Ländern stimmen. undefined = ungültig, null = leer.
+ */
+export function normalizeWero(raw: string): string | null | undefined {
+  const v = raw.trim();
+  if (!v) return null;
+  if (v.includes("@")) {
+    const mail = v.toLowerCase();
+    return mail.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail) ? mail : undefined;
+  }
+  // „+49 (0)151 …": die eingeklammerte Null gehört nicht zur Nummer.
+  const digits = v.replace(/\(0\)/g, "").replace(/[\s\u00a0()/.-]/g, "");
+  const intl = digits.startsWith("00") ? `+${digits.slice(2)}` : digits.startsWith("0") ? `+49${digits.slice(1)}` : digits;
+  return /^\+[1-9]\d{7,14}$/.test(intl) ? intl : undefined;
 }
 
 export function paypalUrl(handle: string, amount: number): string {

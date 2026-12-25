@@ -78,6 +78,7 @@ export default async function DebtsPage({
     const png = await giroCodePng(details, d.amount, reference);
     paymentInfo.set(d.to_person_id, {
       accountHolder: details.accountHolder,
+      weroId: details.weroId,
       iban: details.iban,
       ibanFormatted: details.iban ? formatIban(details.iban) : null,
       amount: formatAmount(d.amount),
@@ -131,7 +132,7 @@ export default async function DebtsPage({
         <p className="mb-4 rounded-md bg-paper-soft p-3 text-sm text-ink-soft">
           Du bekommst noch Geld.{" "}
           <Link href="/profile#zahlungsdaten" className="font-medium text-primary underline underline-offset-2">
-            Hinterlege IBAN oder PayPal
+            Hinterlege Wero, PayPal oder IBAN
           </Link>
           , dann sehen die Zahlenden hier, wohin sie überweisen.
         </p>

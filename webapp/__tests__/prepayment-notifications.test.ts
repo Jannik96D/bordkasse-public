@@ -728,7 +728,7 @@ describe("saveTranches — „Anzahlungsplan angelegt“ genau einmal", () => {
     expect(anna.text).toContain("An wen: Anbieter");
     expect(anna.text).not.toContain("Vercharterer");
     const ben = mails().find((m) => m.to === EMAIL[BEN])!;
-    expect(ben.text).toContain("Wero-ID (Anna): W-1");
+    expect(ben.text).toContain("Wero-Kontakt von Anna: W-1");
   });
 
   it("Migration 0062 fehlt (Claim scheitert) → Tranchen gespeichert, KEINE Mail", async () => {

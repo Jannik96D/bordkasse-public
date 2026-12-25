@@ -5,7 +5,7 @@ import { formatIban, paymentReference, paypalUrl, type PaymentDetails } from "@/
 import { giroCodePng } from "@/lib/payments/qr";
 
 /**
- * Zahlungswege für EINE Überweisung in einer Mail: IBAN, PayPal-Link und der
+ * Zahlungswege für EINE Überweisung in einer Mail: Wero, IBAN, PayPal-Link und der
  * GiroCode als eingebettetes Bild (cid — data:-URLs blockiert z. B. Gmail).
  */
 export async function buildDebtPayment(
@@ -18,6 +18,7 @@ export async function buildDebtPayment(
   const cid = `${args.cid}@bordkasse`;
   return {
     payment: {
+      weroId: details.weroId,
       accountHolder: details.iban ? details.accountHolder : null,
       iban: details.iban ? formatIban(details.iban) : null,
       paypalUrl: details.paypalHandle ? paypalUrl(details.paypalHandle, args.amount) : null,

@@ -273,7 +273,7 @@ const features: Feature[] = [
           jemand anderes für die beiden ab, steht der Name dabei.
         </p>
         <p className="mt-2">
-          Im Profil kannst du IBAN oder PayPal hinterlegen. Wer dir Geld
+          Im Profil kannst du Wero, PayPal oder IBAN hinterlegen. Wer dir Geld
           schuldet, sieht dann hier und in der Abrechnungsmail, wohin die
           Überweisung geht, samt QR-Code für die Banking-App. Ist eine Woche
           nach der Abrechnung noch etwas offen, erinnert die App einmal daran.
@@ -389,7 +389,7 @@ const features: Feature[] = [
           70 % Endzahlung kurz vor dem Törn. Die App benennt sie automatisch
           durch (1. Anzahlung, 2. Anzahlung … Endzahlung); die Summe muss
           100 % ergeben.
-          Eine WhatsApp-Vorlage und eine optionale Wero-ID lassen sich
+          Eine WhatsApp-Vorlage und deine Handynummer oder E-Mail-Adresse für Wero lassen sich
           ebenfalls hier hinterlegen.
         </p>
       </>
@@ -413,7 +413,7 @@ const features: Feature[] = [
           den Raten auf (1. Anzahlung, Endzahlung …), jede mit eigenem
           Status und eigenem Knopf. Über die <strong>Glocke</strong>{" "}
           <TextIcon icon={Bell} /> in der Zeile schickt der Skipper eine
-          persönliche Erinnerungs-Mail mit Wero-ID und Verwendungszweck;
+          persönliche Erinnerungs-Mail mit Wero-Kontakt und Verwendungszweck;
           über die <strong>Sprechblase</strong>{" "}
           <TextIcon icon={MessageCircle} /> bekommt er einen
           WhatsApp-Vorschlagstext zum Kopieren.

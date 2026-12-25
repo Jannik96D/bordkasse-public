@@ -7,9 +7,10 @@ vi.mock("@/lib/auth/get-current-person", () => ({ getCurrentPerson: vi.fn() }));
 import { savePaymentDetails } from "@/app/profile/payment-actions";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { renderSettlementMail } from "@/lib/email/settlement-template";
+import { renderDebtRows, renderDebtText } from "@/lib/email/debt-lines";
 import { buildDebtPayment } from "@/lib/email/payment-options";
 import {
-  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, paymentReference, paypalUrl,
+  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl,
 } from "@/lib/payments/details";
 import { getPaymentDetails } from "@/lib/payments/store";
 import { payableDebts } from "@/lib/payments/visible";
@@ -18,7 +19,7 @@ import { createFakeSupabase } from "./helpers/fake-supabase";
 
 const IBAN = "DE89370400440532013000"; // offizielles Beispiel
 const ME = "aaaaaaaa-0000-4000-8000-000000000001";
-const details = { accountHolder: "Anna Müller", iban: IBAN, paypalHandle: "annaM" };
+const details = { accountHolder: "Anna Müller", iban: IBAN, paypalHandle: "annaM", weroId: "+4915112345678" };
 
 describe("IBAN", () => {
   it.each([IBAN, "AT611904300234573201", "GB82WEST12345698765432"])("gültig: %s", (v) => expect(isValidIban(v)).toBe(true));
@@ -43,6 +44,31 @@ describe("PayPal", () => {
     "lehnt %s ab", (v) => expect(normalizePaypal(v)).toBeUndefined());
   it("leer ist erlaubt", () => expect(normalizePaypal(" ")).toBeNull());
   it("Link trägt den Betrag", () => expect(paypalUrl("annaM", 12.5)).toBe("https://paypal.me/annaM/12.50EUR"));
+});
+
+describe("Wero", () => {
+  it.each([
+    ["0151 123 456 78", "+4915112345678"], ["+49 151/12345678", "+4915112345678"], ["0049-151-12345678", "+4915112345678"],
+    ["+49 (0)151 12345678", "+4915112345678"], ["+43 660 1234567", "+436601234567"], [" Anna@Example.test ", "anna@example.test"],
+  ])("%s → %s", (raw, v) => expect(normalizeWero(raw)).toBe(v));
+  it.each(["anna", "123", "0151 12x", "a@b", "a b@example.test", "+0151 12345678", "https://evil.example"])(
+    "lehnt %s ab", (v) => expect(normalizeWero(v)).toBeUndefined());
+  it("leer ist erlaubt", () => expect(normalizeWero(" ")).toBeNull());
+  it("Wero allein genügt, ohne IBAN und ohne QR-Code", async () => {
+    const { payment, attachments } = await buildDebtPayment(
+      { accountHolder: null, iban: null, paypalHandle: null, weroId: "+4915112345678" },
+      { amount: 5, tripName: "T", payerName: "Ben", cid: "x" });
+    const text = renderDebtText([{ counterparty_name: "Anna", amount: 5, direction: "owes", payment }]);
+    expect(text).toContain("Wero: +4915112345678");
+    expect(text).toContain("Verwendungszweck: T, Ben");
+    expect(text).not.toMatch(/IBAN|PayPal|null/);
+    expect(attachments).toEqual([]);
+  });
+  it("ohne Wero-Kontakt erwähnt die Mail Wero nicht", async () => {
+    const { payment } = await buildDebtPayment({ ...details, weroId: null }, { amount: 5, tripName: "T", payerName: "Ben", cid: "x" });
+    const debts = [{ counterparty_name: "Anna", amount: 5, direction: "owes" as const, payment }];
+    expect(renderDebtText(debts) + renderDebtRows(debts)).not.toContain("Wero");
+  });
 });
 
 describe("GiroCode", () => {
@@ -93,10 +119,16 @@ describe("savePaymentDetails", () => {
     [{ iban: "DE00", account_holder: "Anna" }, "iban"],
     [{ iban: IBAN, account_holder: "" }, "account_holder"],
     [{ paypal: "https://evil.example/x" }, "paypal"],
+    [{ wero: "anna" }, "wero"],
   ])("lehnt %o ab und schreibt nichts", async (input, field) => {
     const f = setup();
     expect(await savePaymentDetails({ status: "idle" }, form(input as never))).toMatchObject({ status: "error", field });
     expect(f.writes).toEqual([]);
+  });
+  it("nur Wero ist erlaubt", async () => {
+    const f = setup();
+    expect(await savePaymentDetails({ status: "idle" }, form({ wero: "0151 12345678" }))).toEqual({ status: "ok", cleared: false });
+    expect(f.rows("person_payment_details")).toMatchObject([{ person_id: ME, wero_id: "+4915112345678", iban: null, account_holder: null }]);
   });
   it("leere Felder löschen nur den eigenen Eintrag", async () => {
     const f = setup([{ person_id: ME, iban: IBAN }, { person_id: "other", iban: IBAN }]);

@@ -18,7 +18,7 @@ ALTER TABLE transactions DROP CONSTRAINT IF EXISTS tx_deleted_pool;
 ALTER TABLE transactions ADD CONSTRAINT tx_deleted_pool
   CHECK (deleted_pool IS NULL OR deleted_pool IN ('bordkasse', 'tranche', 'item'));
 
--- ── 2. Zahlungsdaten (IBAN / PayPal) ────────────────────────────────────
+-- ── 2. Zahlungsdaten (Wero / IBAN / PayPal) ────────────────────────────────────
 -- Eigene Tabelle statt Spalten in persons_private: dort darf der Skipper die
 -- Zeilen seiner Crew lesen, eine IBAN geht ihn nichts an. Kein Direktzugriff;
 -- die App zeigt die Daten nur der Person selbst und denen, die ihr nach der
@@ -31,10 +31,13 @@ CREATE TABLE IF NOT EXISTS person_payment_details (
   account_holder TEXT,
   iban           TEXT,
   paypal_handle  TEXT,
+  -- Handynummer (+49…) oder E-Mail-Adresse, unter der die Person bei Wero ist.
+  wero_id        TEXT,
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT ppd_iban   CHECK (iban IS NULL OR iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$'),
   CONSTRAINT ppd_holder CHECK (iban IS NULL OR account_holder IS NOT NULL),
-  CONSTRAINT ppd_paypal CHECK (paypal_handle IS NULL OR paypal_handle ~ '^[A-Za-z0-9]{1,20}$')
+  CONSTRAINT ppd_paypal CHECK (paypal_handle IS NULL OR paypal_handle ~ '^[A-Za-z0-9]{1,20}$'),
+  CONSTRAINT ppd_wero   CHECK (wero_id IS NULL OR wero_id ~ '^(\+[0-9]{8,15}|[^[:space:]@]+@[^[:space:]@]+)$')
 );
 ALTER TABLE person_payment_details ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON person_payment_details FROM PUBLIC, anon, authenticated;

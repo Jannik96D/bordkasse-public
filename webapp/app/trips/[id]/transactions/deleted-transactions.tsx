@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { RotateCcw } from "lucide-react";
+import { ChevronDown, RotateCcw } from "lucide-react";
 import { restoreTransaction } from "@/lib/actions/transactions";
 import type { DeletedTransactionRow } from "@/lib/queries/transactions";
 import { useToast } from "@/components/toast-provider";
@@ -34,9 +34,10 @@ export function DeletedTransactions({
   };
 
   return (
-    <details className="mt-8 rounded-md border border-rule bg-paper-soft">
-      <summary className="flex min-h-touch cursor-pointer items-center px-3 text-sm font-medium text-ink-soft">
+    <details className="group mt-8 rounded-md border border-rule bg-paper-soft">
+      <summary className="flex min-h-touch cursor-pointer items-center justify-between px-3 text-sm font-medium text-ink-soft">
         Gelöschte Buchungen ({rows.length})
+        <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
       <ul className="space-y-2 border-t border-rule p-3">
         {rows.map((r) => {

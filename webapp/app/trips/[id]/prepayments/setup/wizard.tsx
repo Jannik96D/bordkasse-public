@@ -503,11 +503,11 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
           </label>
 
           <label className="block text-sm">
-            <span className="text-ink-soft">Wero-ID (optional)</span>
+            <span className="text-ink-soft">Wero: Handynummer oder E-Mail-Adresse (optional)</span>
             <input
               value={weroId}
               onChange={(e) => setWeroId(e.target.value)}
-              placeholder="z.B. +49…oder skipper@example.com"
+              placeholder="z. B. +49 151 … oder name@example.com"
               className="mt-1 w-full rounded-md border border-rule px-3 py-2"
             />
           </label>
@@ -524,7 +524,7 @@ export function PrepaymentWizard({ tripId, tripType = "sailing", members, plan, 
               Platzhalter: {`{{name}}, {{tranche_label}}, {{trip_name}}, {{amount}}, {{due_date}}, {{wero_link_or_id}}`}
               <InfoTooltip
                 label="Hinweis zum Wero-Platzhalter"
-                text="{{wero_link_or_id}} fällt automatisch auf die Wero-ID zurück, da Wero aktuell keine öffentliche Schnittstelle für Klick-Links bereitstellt."
+                text="Für {{wero_link_or_id}} setzt die App die Handynummer oder E-Mail-Adresse ein, die du oben bei Wero eingetragen hast."
               />
             </p>
           </details>

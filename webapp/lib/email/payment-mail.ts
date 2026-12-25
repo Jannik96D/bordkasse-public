@@ -219,7 +219,7 @@ export function noteCard(html: string, text: string): Block {
 }
 
 /**
- * „So geht's": wohin und wie überweisen. Mit Wero-ID: Wero-ID + Verwendungszweck;
+ * „So geht's": wohin und wie überweisen. Mit Wero-Kontakt (Handynummer/E-Mail) + Verwendungszweck;
  * ohne (null/leer/Whitespace): neutraler Hinweis OHNE jede Wero-Erwähnung.
  */
 export function howToPayBlock(args: { payeeName: string; weroId: string | null | undefined; purpose: string }): Block {
@@ -235,14 +235,14 @@ export function howToPayBlock(args: { payeeName: string; weroId: string | null |
                   Bitte schicke <strong>${n}</strong> deinen Anteil per Wero.
                 </p>
                 <p style="margin:0;padding:10px 14px;${PILL}">
-                  <strong>Wero-ID (${n}):</strong> ${escapeHtml(weroId)}<br/>
+                  <strong>Wero-Kontakt von ${n}:</strong> ${escapeHtml(weroId)}<br/>
                   <span style="color:#587EA8;">Verwendungszweck: ${escapeHtml(args.purpose)}</span>
                 </p>
               </td>
             </tr>`,
       text: `So geht's:
 Bitte schicke ${args.payeeName} deinen Anteil per Wero.
-Wero-ID (${args.payeeName}): ${weroId}
+Wero-Kontakt von ${args.payeeName}: ${weroId}
 Verwendungszweck: ${args.purpose}`,
     };
   }

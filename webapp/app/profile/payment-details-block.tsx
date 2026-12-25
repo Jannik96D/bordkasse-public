@@ -13,15 +13,17 @@ export function PaymentDetailsBlock({
   accountHolder,
   iban,
   paypal,
+  wero,
 }: {
   accountHolder: string;
   iban: string;
   paypal: string;
+  wero: string;
 }) {
   const [state, formAction, pending] = useActionState(savePaymentDetails, initial);
   // Kontrolliert: React leert unkontrollierte Felder nach jeder Form-Action,
   // auch nach einem Fehler — die getippte IBAN wäre weg.
-  const [values, setValues] = useState({ iban, account_holder: accountHolder, paypal });
+  const [values, setValues] = useState({ wero, iban, account_holder: accountHolder, paypal });
   const errorField = state.status === "error" ? state.field : undefined;
 
   const field = (name: keyof typeof values, label: string, hint: string | null, extra: React.ComponentProps<"input">) => (
@@ -52,10 +54,13 @@ export function PaymentDetailsBlock({
     <section id="zahlungsdaten" className="mt-8 border-t border-rule pt-6">
       <h2 className="text-sm font-semibold text-primary">Zahlungsdaten</h2>
       <p className="mt-1 text-xs text-ink-soft">
-        Freiwillig. Wer dir laut einer verschickten Abrechnung Geld schuldet, sieht diese Angaben in der App
+        Alles freiwillig, ein Weg genügt. Wer dir laut einer verschickten Abrechnung Geld schuldet, sieht diese Angaben in der App
         und in der Abrechnungsmail.
       </p>
       <form action={formAction} className="mt-4 space-y-4">
+        {field("wero", "Wero", "Handynummer oder E-Mail-Adresse, mit der du bei Wero angemeldet bist", {
+          autoComplete: "off", spellCheck: false, autoCapitalize: "none", maxLength: 254,
+        })}
         {field("iban", "IBAN", null, { autoComplete: "off", spellCheck: false, maxLength: 60, autoCapitalize: "characters" })}
         {field("account_holder", "Konto läuft auf", null, { autoComplete: "name", maxLength: 70 })}
         {field("paypal", "PayPal.Me-Name", "Steht in deinem PayPal.Me-Link hinter paypal.me/", {

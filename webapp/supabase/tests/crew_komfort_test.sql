@@ -1,7 +1,7 @@
 -- 0069: Zahlungsdaten sind nur für die Service-Role lesbar und verschwinden
 -- mit der Kontolöschung; deleted_pool kennt nur die drei Töpfe.
 BEGIN;
-SELECT plan(9);
+SELECT plan(11);
 
 INSERT INTO persons(id, display_name) VALUES ('69690000-0000-4000-8000-000000000001', 'Anna'), ('69690000-0000-4000-8000-000000000002', 'Ben');
 INSERT INTO persons_private(person_id, email) VALUES ('69690000-0000-4000-8000-000000000001', 'anna-0069@example.test');
@@ -18,6 +18,9 @@ SELECT throws_ok(
   '23503', NULL, 'nur Personen mit Kontodaten');
 SELECT throws_ok(
   $$UPDATE person_payment_details SET account_holder = NULL$$, '23514', NULL, 'IBAN braucht einen Kontoinhaber');
+
+SELECT lives_ok($$UPDATE person_payment_details SET wero_id = '+4915112345678'$$, 'Wero-Handynummer');
+SELECT throws_ok($$UPDATE person_payment_details SET wero_id = 'keine nummer'$$, '23514', NULL, 'Wero: nur Nummer oder Adresse');
 
 SELECT is(admin_delete_person_data('69690000-0000-4000-8000-000000000001'), 'ok', 'Konto gelöscht');
 SELECT is((SELECT count(*) FROM person_payment_details WHERE person_id = '69690000-0000-4000-8000-000000000001'),

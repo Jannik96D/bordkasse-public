@@ -127,7 +127,7 @@ export async function exportMyData(): Promise<ExportResult> {
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("paid_by", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_from", me).is("deleted_at", null),
         supabase.from("transactions").select("id, trip_id, type, date, description, amount, tranche_id, item_id").eq("credit_to", me).is("deleted_at", null),
-        supabase.from("person_payment_details").select("account_holder, iban, paypal_handle").eq("person_id", me).maybeSingle(),
+        supabase.from("person_payment_details").select("account_holder, iban, paypal_handle, wero_id").eq("person_id", me).maybeSingle(),
       ]);
 
     // Ein unvollständiger DSGVO-Export ist schlimmer als gar keiner: ohne
