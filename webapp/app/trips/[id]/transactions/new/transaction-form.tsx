@@ -481,7 +481,8 @@ function ExpenseForm({
       tipAmount: tip,
       tipDistribution,
       splitType,
-      trancheId: selectedTrancheId,
+      // Ein Offline-Entwurf wird ohne Rate gebucht (replayPendingTransaction).
+      trancheId: isDraft ? null : selectedTrancheId,
       participants: Array.from(participantIds),
       participantAmounts: perPersonAmounts
         .filter((p) => p.amount > 0)
@@ -506,6 +507,7 @@ function ExpenseForm({
     tipDistribution,
     splitType,
     selectedTrancheId,
+    isDraft,
     participantIds,
     perPersonAmounts,
     date,

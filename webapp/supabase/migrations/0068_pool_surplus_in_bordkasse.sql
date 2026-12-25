@@ -188,7 +188,11 @@ classified AS (
          CASE
            WHEN t.credit_from IS NOT DISTINCT FROM t.credit_to THEN FALSE
            WHEN t.credit_from = h.person_id AND NOT EXISTS (
-             SELECT 1 FROM pool_self x WHERE x.trip_id = t.trip_id AND x.person_id = t.credit_to) THEN TRUE
+             SELECT 1 FROM pool_self x WHERE x.trip_id = t.trip_id AND x.person_id = t.credit_to)
+             -- Zurück bekommt nur, wer eingezahlt hat. Sonst ist es die frühere
+             -- Einzahlung der heute vorstreckenden Person an ihre Vorgängerin.
+             AND EXISTS (
+             SELECT 1 FROM pool_all x WHERE x.trip_id = t.trip_id AND x.credit_from = t.credit_to) THEN TRUE
            WHEN t.credit_to = h.person_id AND NOT EXISTS (
              SELECT 1 FROM pool_self x WHERE x.trip_id = t.trip_id AND x.person_id = t.credit_from) THEN FALSE
            ELSE COALESCE((

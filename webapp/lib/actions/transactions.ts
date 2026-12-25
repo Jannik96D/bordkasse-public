@@ -76,6 +76,10 @@ const TRANCHE_AUTHZ_MSG =
 // sähe die Crew nur „Speichern fehlgeschlagen" (generischer DB-Fehler).
 const POOL_EXCLUSIVE_MSG =
   "Diese Buchung gehört zu einer weiteren Zahlung und kann nicht zusätzlich einer Anzahlungstranche zugeordnet werden.";
+// Eine Rückzahlung „An Alle" mit Rate ließe sich niemandem zuordnen
+// (v_pool_credits rechnet je empfangender Person).
+const TRANCHE_CREDIT_DIRECT_MSG =
+  "Eine Gutschrift mit Anzahlungsrate geht immer an eine einzelne Person, nicht an alle.";
 const ITEM_CREDIT_DIRECT_MSG =
   "Diese Gutschrift gehört zu einer weiteren Zahlung und kann nicht an „Alle“ gehen.";
 const ITEM_CREDIT_PAYEE_MSG =
@@ -156,6 +160,8 @@ async function checkOnBoardDate(
     date: string;
     split_type: "equal" | "on_board" | "time_proportional" | "individual" | "per_person";
   },
+  /** Mit Rate zählen nur Personen in der Anzahlung (0068, wie v_transaction_shares). */
+  trancheId: string | null = null,
 ): Promise<{ ok: true } | { ok: false; message: string; field: string }> {
   if (data.split_type !== "on_board") return { ok: true };
   const { data: trip } = await supabase
@@ -176,9 +182,10 @@ async function checkOnBoardDate(
   if (!outOfRange) {
     const { data: members } = await supabase
       .from("trip_members")
-      .select("on_board_from, on_board_to")
+      .select("on_board_from, on_board_to, in_prepayment")
       .eq("trip_id", tripId);
     const anyPresent = (members ?? []).some((m) => {
+      if (trancheId && m.in_prepayment === false) return false;
       const from = m.on_board_from ?? trip.start_date;
       const to = m.on_board_to ?? trip.end_date;
       return data.date >= from && data.date <= to;
@@ -481,7 +488,7 @@ export async function createExpense(_prev: TxState, formData: FormData): Promise
   });
   if (!minCheck.ok) return { status: "error", message: minCheck.message, field: minCheck.field };
 
-  const dateCheck = await checkOnBoardDate(supabase, txData.trip_id, txData);
+  const dateCheck = await checkOnBoardDate(supabase, txData.trip_id, txData, trancheId ?? null);
   if (!dateCheck.ok) return { status: "error", message: dateCheck.message, field: dateCheck.field };
 
   if (!(await trancheBelongsToTrip(supabase, trancheId, txData.trip_id))) {
@@ -601,6 +608,9 @@ export async function createCredit(_prev: TxState, formData: FormData): Promise<
     };
   }
 
+  if (parsed.data.tranche_id && !parsed.data.credit_to) {
+    return { status: "error", message: TRANCHE_CREDIT_DIRECT_MSG, field: "credit_to" };
+  }
   if (!(await trancheBelongsToTrip(supabase, parsed.data.tranche_id, parsed.data.trip_id))) {
     return { status: "error", message: "Ungültige Tranche für diesen Törn." };
   }
@@ -789,9 +799,6 @@ export async function updateExpense(_prev: TxState, formData: FormData): Promise
   });
   if (!minCheck.ok) return { status: "error", message: minCheck.message, field: minCheck.field };
 
-  const dateCheck = await checkOnBoardDate(supabase, txData.trip_id, txData);
-  if (!dateCheck.ok) return { status: "error", message: dateCheck.message, field: dateCheck.field };
-
   // Tranche-Zuordnung darf nur ändern, wer das Feld auch sieht
   // (Skipper/Admin/Vorstrecker). Andere Editoren — z.B. der Ersteller einer
   // gewöhnlichen Ausgabe — bekommen das Feld nicht gerendert; für sie bleibt
@@ -809,6 +816,9 @@ export async function updateExpense(_prev: TxState, formData: FormData): Promise
     }
     trancheToSave = trancheId ?? null;
   }
+
+  const dateCheck = await checkOnBoardDate(supabase, txData.trip_id, txData, trancheToSave);
+  if (!dateCheck.ok) return { status: "error", message: dateCheck.message, field: dateCheck.field };
 
   if (
     !(await personsBelongToTrip(
@@ -1107,6 +1117,9 @@ export async function updateCredit(_prev: TxState, formData: FormData): Promise<
       return { status: "error", message: "Ungültige Tranche für diesen Törn." };
     }
     trancheToSave = parsed.data.tranche_id ?? null;
+  }
+  if (trancheToSave && !parsed.data.credit_to) {
+    return { status: "error", message: TRANCHE_CREDIT_DIRECT_MSG, field: "credit_to" };
   }
 
   if (

@@ -920,19 +920,25 @@ entfernen" kann abgehakte Zahlungen löschen. Umgekehrt braucht die neue App
 brechen Schulden-, Bilanz- und Buchungsseite ab. Deshalb beides direkt
 hintereinander, in dieser Reihenfolge:
 
-1. **Trockenlauf** (ändert nichts). Als temporärer Task im `db`-Container:
+1. **Mergen** und warten, bis der Image-Build auf GitHub fertig ist. Coolify
+   deployt nicht von selbst, die alte App läuft unverändert weiter.
+2. **Trockenlauf** (ändert nichts, sperrt kurz `trip_members` und
+   `settled_debts`). Als temporärer Task im `db`-Container. Das Rollback steht am
+   Ende von `ops/check-0068.sql`; bricht vorher etwas ab, verwirft Postgres die
+   offene Transaktion:
 
    ```
-   F=https://raw.githubusercontent.com/Jannik96D/bordkasse-public/<branch-oder-main>/webapp/supabase/migrations/0068_pool_surplus_in_bordkasse.sql; (echo 'begin;'; wget -qO- $F; echo "select s.trip_id, s.person_id, s.advancer_id, s.amount, s.item_id from v_surplus s join trips t on t.id = s.trip_id where t.settlement_announced_at is not null and t.retention_purged_at is null; rollback;") | psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
+   U=https://raw.githubusercontent.com/Jannik96D/bordkasse-public/main/webapp/supabase;(echo 'begin;';wget -qO- $U/migrations/0068_pool_surplus_in_bordkasse.sql;wget -qO- $U/ops/check-0068.sql)|psql -U postgres -v ON_ERROR_STOP=1
    ```
 
-   Jede Zeile ist ein schon abgerechneter Törn, der nach 0068 eine neue Schuld
-   „`advancer_id` zahlt `person_id`" zeigt; bis sie erledigt ist, überspringt
-   ihn auch die automatische Löschung. Wurde der Betrag bereits privat
-   zurückgezahlt: nach dem Deploy auf der Schuldenseite abhaken. Danach
-   verschwindet der Eintrag, und eine Update-Mail nennt ihn nicht mehr.
-2. **Mergen** und warten, bis der Image-Build auf GitHub fertig ist. Coolify
-   deployt nicht von selbst, die alte App läuft bis hierhin unverändert weiter.
+   Jede Zeile `mehrbetrag` heißt: `advancer_id` schuldet `person_id` nach der
+   Migration diesen Betrag. Das ist richtig, solange er noch nicht
+   zurückgezahlt wurde. **Wurde er schon privat zurückgezahlt**, nach dem Deploy
+   eine Gutschrift von `advancer_id` an `person_id` über genau diesen Betrag
+   erfassen (Skipper oder Admin; ein archivierter Törn muss dafür kurz aus dem
+   Archiv). Nicht einfach auf der Schuldenseite abhaken: dort ist der Betrag mit
+   den übrigen Schulden verrechnet, ein Häkchen würde etwas anderes begleichen.
+   Bis das erledigt ist, überspringt die automatische Löschung den Törn.
 3. **Migration 0068 einspielen** (oben), Version nachtragen,
    `NOTIFY pgrst, 'reload schema';`.
 4. **Sofort danach die App in Coolify neu deployen.**
