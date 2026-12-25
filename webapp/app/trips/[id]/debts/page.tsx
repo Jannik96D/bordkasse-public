@@ -1,22 +1,22 @@
-import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { getSimplifiedDebts } from "@/lib/queries/balances";
 import { getSettledPayments } from "@/lib/queries/settled-debts";
 import { getTrip, getTripMembers } from "@/lib/queries/trips";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
-import { formatAmount, formatEuro } from "@/lib/utils";
+import { formatEuro } from "@/lib/utils";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { formatIban, paymentReference, paypalUrl } from "@/lib/payments/details";
-import { giroCodePng } from "@/lib/payments/qr";
-import { getPaymentDetails } from "@/lib/payments/store";
-import { payableDebts } from "@/lib/payments/visible";
+import { planWeroOf } from "@/lib/payments/details";
+import { releaseState } from "@/lib/payments/release";
+import { paymentDetailsEnabled } from "@/lib/payments/seal";
+import { getPlan } from "@/lib/queries/prepayments";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
 import { InfoTooltip } from "@/components/info-tooltip";
 import { DebtCheckbox } from "./debt-checkbox";
-import { PaymentInfo, type PaymentInfoData } from "./payment-info";
+import { PaymentInfo } from "./payment-info";
+import { PaymentRelease } from "./payment-release";
 
 export default async function DebtsPage({
   params,
@@ -58,35 +58,23 @@ export default async function DebtsPage({
   const surplusIncluded = (await getSurpluses(id)).length > 0;
   const total = debts.reduce((a, d) => a + d.amount, 0);
 
-  // `debts` kommt über RLS: wer nicht zur Crew gehört, hat hier keine.
-  const { visible: myDebts, waitingForUpdate } = payableDebts({
-    debts,
-    personId: person?.id,
-    announcedAt: trip?.settlement_announced_at,
-    changesPendingSince: trip?.changes_pending_since,
-  });
-  const iReceive = settlementAnnounced && !!person && debts.some((d) => d.to_person_id === person.id);
-  const paymentDetails =
-    person && (myDebts.length > 0 || iReceive)
-      ? await getPaymentDetails(createAdminClient(), [...myDebts.map((d) => d.to_person_id), ...(iReceive ? [person.id] : [])])
-      : new Map<string, never>();
-  const paymentInfo = new Map<string, PaymentInfoData>();
-  for (const d of myDebts) {
-    const details = paymentDetails.get(d.to_person_id);
-    if (!details) continue;
-    const reference = paymentReference(trip?.name ?? vocab.kitty, d.from_name);
-    const png = await giroCodePng(details, d.amount, reference);
-    paymentInfo.set(d.to_person_id, {
-      accountHolder: details.accountHolder,
-      weroId: details.weroId,
-      iban: details.iban,
-      ibanFormatted: details.iban ? formatIban(details.iban) : null,
-      amount: formatAmount(d.amount),
-      reference,
-      paypalUrl: details.paypalHandle ? paypalUrl(details.paypalHandle, d.amount) : null,
-      qr: png ? `data:image/png;base64,${png.toString("base64")}` : null,
-    });
-  }
+  // Zahlungsdaten: hier nur WER freigegeben hat; den Inhalt holt erst
+  // PaymentInfo per Action (lib/payments/release.ts).
+  const release =
+    settlementAnnounced && person && !trip?.retention_purged_at && members.some((m) => m.person_id === person.id)
+      ? await releaseState(createAdminClient(), id, person.id)
+      : null;
+  const myPayers = person
+    ? [...new Map(debts.filter((d) => d.to_person_id === person.id).map((d) => [d.from_person_id, d.from_name]))].map(
+        ([payerId, payerName]) => ({ id: payerId, name: payerName }),
+      )
+    : [];
+  // Wer die Anzahlung vorstreckt, hat den eigenen Wero-Kontakt oft schon im
+  // Anzahlungsplan stehen: vorausfüllen statt noch einmal tippen lassen. Nur für
+  // die Person selbst, nie für andere Skipper.
+  const plan = release && !release.myPayerIds && myPayers.length > 0 ? await getPlan(id) : null;
+  const knownWero = planWeroOf(plan, trip?.skipper_id, person?.id);
+  const showsPayment = (from: string, to: string) => from === person?.id && !!release?.releasedToMe.has(to);
 
   return (
     <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
@@ -128,21 +116,8 @@ export default async function DebtsPage({
         )}
       </header>
 
-      {iReceive && person && !paymentDetails.has(person.id) && (
-        <p className="mb-4 rounded-md bg-paper-soft p-3 text-sm text-ink-soft">
-          Du bekommst noch Geld.{" "}
-          <Link href="/profile#zahlungsdaten" className="font-medium text-primary underline underline-offset-2">
-            Hinterlege Wero, PayPal oder IBAN
-          </Link>
-          , dann sehen die Zahlenden hier, wohin sie überweisen.
-        </p>
-      )}
-
-      {waitingForUpdate && (
-        <p className="mb-4 rounded-md bg-paper-soft p-3 text-sm text-ink-soft">
-          Seit der Abrechnung hat sich etwas geändert. Hinterlegte Zahlungsdaten
-          erscheinen hier, sobald die Update-Mail verschickt ist.
-        </p>
+      {release && (paymentDetailsEnabled() || release.myPayerIds) && (
+        <PaymentRelease tripId={id} payers={myPayers} releasedTo={release.myPayerIds} knownWero={knownWero} />
       )}
 
       <ul className="space-y-2" aria-label="Offene Überweisungen">
@@ -171,8 +146,8 @@ export default async function DebtsPage({
             </div>
             <span className="font-semibold tabular-nums text-primary">{formatEuro(d.amount)}</span>
             </div>
-            {d.from_person_id === person?.id && paymentInfo.has(d.to_person_id) && (
-              <PaymentInfo toName={d.to_name} data={paymentInfo.get(d.to_person_id)!} />
+            {showsPayment(d.from_person_id, d.to_person_id) && (
+              <PaymentInfo tripId={id} toPersonId={d.to_person_id} toName={d.to_name} />
             )}
           </li>
         ))}
@@ -185,7 +160,8 @@ export default async function DebtsPage({
           </h2>
           <ul className="space-y-2">
             {settled.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-md border border-rule bg-paper-soft p-3">
+              <li key={p.id} className="rounded-md border border-rule bg-paper-soft p-3">
+                <div className="flex items-center gap-3">
                 <DebtCheckbox
                   tripId={id}
                   fromPersonId={p.from_person_id}
@@ -205,6 +181,12 @@ export default async function DebtsPage({
                   <span className="font-medium line-through">{name(p.to_person_id)}</span>
                 </div>
                 <span className="font-semibold tabular-nums text-ink-soft line-through opacity-60">{formatEuro(p.amount)}</span>
+                </div>
+                {/* Erst abgehakt, dann überweisen: die Daten bleiben noch kurz sichtbar. */}
+                {showsPayment(p.from_person_id, p.to_person_id) &&
+                  !debts.some((d) => d.from_person_id === p.from_person_id && d.to_person_id === p.to_person_id) && (
+                    <PaymentInfo tripId={id} toPersonId={p.to_person_id} toName={name(p.to_person_id)} />
+                  )}
               </li>
             ))}
           </ul>

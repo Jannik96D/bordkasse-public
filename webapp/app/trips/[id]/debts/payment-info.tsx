@@ -1,25 +1,31 @@
 "use client";
 
 import { ChevronDown, Copy, ExternalLink } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { loadPaymentInfo, type PaymentInfoData } from "@/lib/actions/payment-details";
 import { useToast } from "@/components/toast-provider";
 
-export type PaymentInfoData = {
-  weroId: string | null;
-  accountHolder: string | null;
-  /** Mit Leerzeichen, nur zur Anzeige. */
-  ibanFormatted: string | null;
-  iban: string | null;
-  /** Deutsches Format ohne €, z. B. 12,50 */
-  amount: string;
-  reference: string;
-  paypalUrl: string | null;
-  /** GiroCode als data:-URL. */
-  qr: string | null;
-};
-
 /** „So zahlst du": Wero, IBAN, PayPal und GiroCode der empfangenden Person. */
-export function PaymentInfo({ toName, data }: { toName: string; data: PaymentInfoData }) {
+export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; toPersonId: string; toName: string }) {
   const { show } = useToast();
+  // Erst beim Aufklappen vom Server: im Seiten-HTML stünden sie im Offline-Cache.
+  const [data, setData] = useState<PaymentInfoData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const load = useCallback(async () => {
+    const res = await loadPaymentInfo(tripId, toPersonId).catch(() => null);
+    // Inzwischen wieder zugeklappt? Dann nichts anzeigen und nichts behalten.
+    if (!detailsRef.current?.open) return;
+    if (res?.ok) setData(res.data);
+    else setError(res?.message ?? "Keine Verbindung. Bitte klappe es gleich noch einmal auf.");
+  }, [tripId, toPersonId]);
+
+  // Schon vor der Hydration aufgeklappt (langsames Handy): das toggle-Ereignis
+  // ist dann verloren, sonst bliebe es bei „Lade …".
+  useEffect(() => {
+    if (detailsRef.current?.open) void load();
+  }, [load]);
+
   const copy = async (label: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -47,11 +53,25 @@ export function PaymentInfo({ toName, data }: { toName: string; data: PaymentInf
   );
 
   return (
-    <details className="group mt-3 w-full rounded-md bg-paper-soft">
+    <details
+      ref={detailsRef}
+      onToggle={(e) => {
+        // Beim Zuklappen vergessen, beim Aufklappen den aktuellen Betrag holen.
+        setError(null);
+        if (e.currentTarget.open) void load();
+        else setData(null);
+      }}
+      className="group mt-3 w-full rounded-md bg-paper-soft">
       <summary className="flex min-h-touch cursor-pointer items-center justify-between px-3 text-sm font-medium text-primary">
         So zahlst du an {toName}
         <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
+      {!data && (
+        <p className={`border-t border-rule px-3 py-3 text-sm ${error ? "text-danger" : "text-ink-soft"}`} role={error ? "alert" : "status"}>
+          {error ?? "Lade …"}
+        </p>
+      )}
+      {data && (
       <div className="space-y-3 border-t border-rule px-3 pb-3 pt-2 text-sm">
         {(data.weroId || data.iban) && (
           <dl className="space-y-1">
@@ -94,6 +114,7 @@ export function PaymentInfo({ toName, data }: { toName: string; data: PaymentInf
           </div>
         )}
       </div>
+      )}
     </details>
   );
 }

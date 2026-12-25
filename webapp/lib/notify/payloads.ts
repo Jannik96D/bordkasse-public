@@ -52,11 +52,22 @@ export function settlementUpdatedPush(tripName: string, tripId: string): PushPay
   };
 }
 
+/** Ohne Zahlungsdaten: Mitteilungen liegen auf fremden Servern und Sperrbildschirmen. */
+export function paymentReleasedPush(ownerName: string, tripName: string, tripId: string): PushPayload {
+  return {
+    title: `Zahlungsdaten von ${cleanLine(ownerName)}`,
+    body: `Für „${cleanLine(tripName)}“ freigegeben. Tippe, um sie zu sehen.`,
+    url: tripUrl(tripId, "/debts"),
+    tag: `payment-release-${tripId}`,
+    alwaysShow: true,
+  };
+}
+
 /** Einmalige Erinnerung eine Woche nach der Abrechnung. */
 export function debtReminderPush(tripName: string, tripId: string, amount: number): PushPayload {
   return {
     title: `Noch offen: ${fmtEuro(amount)}`,
-    body: `Aus der Abrechnung für „${cleanLine(tripName)}“. Tippe für die Zahlungsdaten.`,
+    body: `Aus der Abrechnung für „${cleanLine(tripName)}“. Tippe, um die Schulden zu öffnen.`,
     url: tripUrl(tripId, "/debts"),
     tag: `debt-reminder-${tripId}`,
     alwaysShow: true,

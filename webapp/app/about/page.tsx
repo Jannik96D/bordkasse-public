@@ -273,9 +273,10 @@ const features: Feature[] = [
           jemand anderes für die beiden ab, steht der Name dabei.
         </p>
         <p className="mt-2">
-          Im Profil kannst du Wero, PayPal oder IBAN hinterlegen. Wer dir Geld
-          schuldet, sieht dann hier und in der Abrechnungsmail, wohin die
-          Überweisung geht, samt QR-Code für die Banking-App. Ist eine Woche
+          Bekommst du Geld, kannst du nach der Abrechnung Wero, PayPal oder IBAN
+          für genau die Personen freigeben, die dir etwas schulden. Sie sehen
+          dann hier, wohin sie überweisen, bei einer IBAN samt QR-Code für die
+          Banking-App. Sind alle Zahlungen da, löscht die App die Daten. Ist eine Woche
           nach der Abrechnung noch etwas offen, erinnert die App einmal daran.
         </p>
       </>

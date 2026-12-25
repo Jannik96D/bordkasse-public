@@ -56,13 +56,19 @@ export default function DatenschutzPage() {
               Aufteilungen, geteilt nur mit den Crewmitgliedern dieses Törns.
             </li>
             <li>
-              <strong>Zahlungsdaten (freiwillig)</strong>: Wero-Kontakt
-              (Handynummer oder E-Mail-Adresse), IBAN mit Kontoinhaber und PayPal.Me-Name, wenn du sie im Profil hinterlegst. Sehen kann sie, wer dir
-              laut einer verschickten Abrechnung Geld schuldet: in der App und in der
-              Abrechnungs- oder Erinnerungsmail. Gespeichert werden sie verschlüsselt. Sobald nach
-              einer Abrechnung alle an dich gezahlt haben, löscht die App sie automatisch.
-              Du kannst sie auch jederzeit selbst löschen. In bereits verschickten Mails
-              bleiben sie stehen.
+              <strong>Zahlungsdaten (freiwillig)</strong>: Bekommst du nach einer Abrechnung
+              Geld, kannst du für diesen Törn Wero-Kontakt (Handynummer oder
+              E-Mail-Adresse), IBAN mit Kontoinhaber oder PayPal.Me-Name eingeben. Sehen
+              können sie nur die Personen, für die du sie freigibst und die dir Geld
+              schulden. Sie werden verschlüsselt gespeichert, stehen in keiner Mail und
+              werden zwei Tage nach der letzten Zahlung gelöscht, spätestens nach 90 Tagen
+              oder wenn du sie selbst löschst. Verschlüsselte Reste können bis zu 30 Tage
+              in Sicherungskopien liegen.
+            </li>
+            <li>
+              <strong>Wero-Kontakt im Anzahlungsplan (freiwillig)</strong>: Handynummer oder
+              E-Mail-Adresse der Person, die die Anzahlung vorstreckt. Ihn sieht die Crew
+              dieses Törns in den Zahlungsmails; er wird mit den Törndaten gelöscht.
             </li>
             <li>
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion

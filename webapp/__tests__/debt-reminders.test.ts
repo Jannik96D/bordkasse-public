@@ -4,12 +4,10 @@ vi.mock("@/lib/email/send", () => ({ sendMails: vi.fn() }));
 vi.mock("@/lib/notify/web-push", () => ({ sendPushToPersons: vi.fn() }));
 
 import { sendMails } from "@/lib/email/send";
-import { sealPaymentDetails } from "@/lib/payments/seal";
 import { sendPushToPersons } from "@/lib/notify/web-push";
 import { debtReminderDue, runDebtReminders } from "@/lib/settlement-reminders";
 import { createFakeSupabase, type Row } from "./helpers/fake-supabase";
 
-process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-schluessel";
 const NOW = Date.parse("2026-07-20T07:00:00Z");
 const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
 const debt = (from: string, to: string, amount: number) => ({
@@ -23,10 +21,6 @@ function setup(trip: Row = {}, debts = [debt("Ben", "Anna", 50), debt("Carl", "A
       settlement_mail_sent_at: ago(8), last_settlement_resend_at: null, debt_reminded_at: null, retention_purged_at: null, changes_pending_since: null, ...trip,
     }],
     persons_private: [{ person_id: "Anna", email: "anna@example.test" }, { person_id: "Ben", email: "ben@example.test" }],
-    person_payment_details: [{
-      person_id: "Anna",
-      sealed: sealPaymentDetails("Anna", { accountHolder: "Anna M", iban: "DE89370400440532013000", paypalHandle: null, weroId: null }),
-    }],
     trip_members: [],
   });
   f.onRpc("simplify_debts", () => ({ data: debts }));
@@ -47,12 +41,12 @@ describe("debtReminderDue", () => {
 });
 
 describe("runDebtReminders", () => {
-  it("mailt nur zahlenden Personen mit Adresse, samt IBAN", async () => {
+  it("mailt nur zahlenden Personen mit Adresse, ohne Zahlungsdaten", async () => {
     const f = setup();
     expect(await run(f)).toMatchObject({ processed: 2, sent: 1, skipped: 1, failed: 0 });
     const [msgs] = vi.mocked(sendMails).mock.calls[0];
     expect(msgs.map((m) => m.to)).toEqual(["ben@example.test"]);
-    expect(msgs[0].text).toContain("DE89 3704");
+    expect(msgs[0].text).not.toMatch(/IBAN|PayPal|Wero/);
     expect(msgs[0].text).not.toContain("20,00");
     expect(msgs[0].subject).not.toMatch(/€|\d/);
     expect(vi.mocked(sendPushToPersons).mock.calls[0][1]).toEqual(["Ben"]);

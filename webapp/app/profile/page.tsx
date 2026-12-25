@@ -6,10 +6,6 @@ import { isAdmin } from "@/lib/auth/authz";
 import { ProfileForm } from "./profile-form";
 import { DeleteAccountBlock } from "./delete-account-block";
 import { DataExportBlock } from "./data-export-block";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { formatIban } from "@/lib/payments/details";
-import { getPaymentDetails } from "@/lib/payments/store";
-import { PaymentDetailsBlock } from "./payment-details-block";
 import { NotificationBlock } from "./notification-block";
 import { SignOutButton } from "./sign-out-button";
 
@@ -18,8 +14,6 @@ export default async function ProfilePage() {
   if (!person) redirect("/login");
 
   const admin = await isAdmin();
-  // Nur die eigenen: person.id stammt aus der Session.
-  const payment = (await getPaymentDetails(createAdminClient(), [person.id])).get(person.id);
 
   return (
     <main className="mx-auto w-full max-w-md px-6 py-10">
@@ -54,13 +48,6 @@ export default async function ProfilePage() {
           email={person.email ?? ""}
         />
       </div>
-
-      <PaymentDetailsBlock
-        iban={payment?.iban ? formatIban(payment.iban) : ""}
-        accountHolder={payment?.accountHolder ?? ""}
-        paypal={payment?.paypalHandle ?? ""}
-        wero={payment?.weroId ?? ""}
-      />
 
       <NotificationBlock />
 

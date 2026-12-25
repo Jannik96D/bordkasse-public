@@ -63,6 +63,10 @@ export function renderSettlementMail(p: SettlementMailParams): { html: string; t
     Math.abs(pool) > 0.005
       ? `Laut Bilanz sind bei Anzahlung und weiteren Zahlungen zusätzlich ${pool < 0 ? "−" : "+"}${fmtEuro(Math.abs(pool))} offen. Das ist nicht im Zahlungsplan enthalten; maßgeblich ist die Anzahlungs-Übersicht in der App.`
       : "";
+  // Wer Geld bekommt, gibt die Zahlungsdaten selbst frei; in der Mail stehen nie welche.
+  const receiveText = p.debts.some((d) => d.direction === "receives")
+    ? "In der App kannst du den Zahlenden Wero, IBAN oder PayPal freigeben."
+    : "";
   const introText = p.isUpdate
     ? `${p.skipperName} hat Buchungen für unseren ${vocab.trip} aktualisiert, die Bilanz hat sich seit der letzten Mail geändert.`
     : `${p.skipperName} hat die ${vocab.kitty} für unseren ${vocab.trip} final abgerechnet.`;
@@ -89,7 +93,8 @@ export function renderSettlementMail(p: SettlementMailParams): { html: string; t
                 </h3>
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                   ${debtsRows}
-                </table>
+                </table>${receiveText ? `
+                <p style="margin:4px 0 0 0;font-size:14px;line-height:1.5;color:#1A2533;">${receiveText}</p>` : ""}
               </td>
             </tr>`;
 
@@ -138,6 +143,7 @@ ${
     ? ""
     : "\nZahlungsplan:\n" +
       renderDebtText(p.debts) +
+      (receiveText ? `\n${receiveText}` : "") +
       "\n"
 }
 Zahlungen abhaken: ${p.appUrl}

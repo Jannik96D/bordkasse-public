@@ -26,14 +26,8 @@ vi.mock("@/lib/queries/balances", () => ({
 
 import { announceSettlement } from "@/lib/actions/settlement";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { sealPaymentDetails } from "@/lib/payments/seal";
 import { sendMails } from "@/lib/email/send";
 import { createFakeSupabase } from "./helpers/fake-supabase";
-
-process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-schluessel";
-const sealed = (id: string, accountHolder: string, iban: string) => ({
-  person_id: id, sealed: sealPaymentDetails(id, { accountHolder, iban, paypalHandle: null, weroId: null }),
-});
 
 describe("announceSettlement — Saldo vs. Zahlungsplan", () => {
   it("nennt 30 € Bordkasse-Saldo (= Zahlungsplan) und 100 € Posten getrennt", async () => {
@@ -52,30 +46,6 @@ describe("announceSettlement — Saldo vs. Zahlungsplan", () => {
     expect(mails[0].text).toContain("Du zahlst 30,00");
     expect(mails[0].text).toContain("weiteren Zahlungen zusätzlich −100,00");
     expect(mails[0].text).not.toContain("130");
-  });
-});
-
-describe("announceSettlement — Zahlungsdaten", () => {
-  it("bekommt nur die zahlende Person, mit QR-Anhang", async () => {
-    vi.mocked(sendMails).mockClear();
-    const fake = createFakeSupabase({
-      trips: [{ id: "t", name: "T", start_date: "2026-06-01", end_date: "2026-06-10", settlement_announced_at: null, trip_type: "sailing" }],
-      trip_members: [{ trip_id: "t", person_id: "anna" }, { trip_id: "t", person_id: "ben" }],
-      persons_private: [{ person_id: "anna", email: "anna@example.test" }, { person_id: "ben", email: "ben@example.test" }],
-      person_payment_details: [
-        sealed("anna", "Anna", "GB82WEST12345698765432"),
-        sealed("ben", "Ben", "DE89370400440532013000"),
-      ],
-      audit_log: [],
-    });
-    vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
-    await announceSettlement("t");
-    const mails = vi.mocked(sendMails).mock.calls[0][0];
-    const to = (a: string) => mails.find((m) => m.to === a)!;
-    expect(to("anna@example.test").html).toContain("DE89 3704");
-    expect(to("anna@example.test").attachments).toHaveLength(1);
-    expect(to("ben@example.test").html).not.toMatch(/DE89|GB82/);
-    expect(to("ben@example.test").attachments).toBeUndefined();
   });
 });
 

@@ -45,16 +45,7 @@ export type SendResult =
 
 /** Optionale Timeouts NUR für den jeweiligen Aufruf (andere Mails unberührt). */
 export type SendOptions = { connectionTimeoutMs?: number; socketTimeoutMs?: number; greetingTimeoutMs?: number };
-/** Eingebettetes Bild; `cid` wird im HTML als `cid:<…>` referenziert. */
-export type MailAttachment = { filename: string; content: Buffer; cid: string; contentType: string };
-export type MailMessage = {
-  to: string;
-  subject: string;
-  html: string;
-  text?: string;
-  replyTo?: string;
-  attachments?: MailAttachment[];
-};
+export type MailMessage = { to: string; subject: string; html: string; text?: string; replyTo?: string };
 
 const FROM_DEFAULT = process.env.MAIL_FROM ?? "Bordkasse <bordkasse@example.com>";
 /** Leere/Whitespace-Variable (Docker-ARG!) zählt als nicht gesetzt. */
@@ -94,7 +85,7 @@ function toSendResult(err: unknown): SendResult {
 }
 
 export async function sendMail(
-  { to, subject, html, text, replyTo, attachments }: MailMessage,
+  { to, subject, html, text, replyTo }: MailMessage,
   opts: SendOptions = {},
 ): Promise<SendResult> {
   const cfg = smtpConfig();
@@ -109,7 +100,7 @@ export async function sendMail(
     ...(opts.socketTimeoutMs !== undefined ? { socketTimeout: opts.socketTimeoutMs } : {}),
   });
   try {
-    const info = await transporter.sendMail({ from: FROM_DEFAULT, to, subject, html, text, replyTo: replyTo ?? defaultReplyTo(), ...(attachments ? { attachments } : {}) });
+    const info = await transporter.sendMail({ from: FROM_DEFAULT, to, subject, html, text, replyTo: replyTo ?? defaultReplyTo() });
     return { ok: true, id: info.messageId };
   } catch (err) {
     return toSendResult(err);

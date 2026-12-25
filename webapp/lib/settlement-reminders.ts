@@ -2,12 +2,10 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { appOrigin } from "@/lib/auth/origin";
 import { renderDebtReminderMail } from "@/lib/email/debt-reminder-template";
 import type { DebtItem } from "@/lib/email/debt-lines";
-import { buildDebtPayment } from "@/lib/email/payment-options";
 import { resolveReplyTo } from "@/lib/email/reply-to";
-import { sendMails, type MailAttachment, type MailMessage } from "@/lib/email/send";
+import { sendMails, type MailMessage } from "@/lib/email/send";
 import { debtReminderPush } from "@/lib/notify/payloads";
 import { sendPushToPersons } from "@/lib/notify/web-push";
-import { getPaymentDetails } from "@/lib/payments/store";
 import type { ItemReminderRunResult } from "@/lib/prepayments/item-reminder-cron";
 import { formatDate } from "@/lib/utils";
 
@@ -131,22 +129,13 @@ async function remindTrip(
   const recipients = debtorIds.filter((id) => emailById.has(id));
   if (recipients.length === 0) return;
 
-  const details = await getPaymentDetails(supabase, debts.map((d) => d.to_person_id));
   const replyTo = await resolveReplyTo(supabase, trip.id);
   const appUrl = `${appOrigin()}/trips/${trip.id}/debts`;
 
   const jobs: { personId: string; total: number; message: MailMessage }[] = [];
   for (const personId of recipients) {
     const mine = debts.filter((d) => d.from_person_id === personId);
-    const items: DebtItem[] = [];
-    const attachments: MailAttachment[] = [];
-    for (const d of mine) {
-      const { payment, attachments: qr } = await buildDebtPayment(details.get(d.to_person_id), {
-        amount: d.amount, tripName: trip.name, payerName: d.from_name, cid: `giro-${items.length}`,
-      });
-      attachments.push(...qr);
-      items.push({ counterparty_name: d.to_name, amount: d.amount, direction: "owes", payment });
-    }
+    const items: DebtItem[] = mine.map((d) => ({ counterparty_name: d.to_name, amount: d.amount, direction: "owes" }));
     const mail = renderDebtReminderMail({
       recipientName: mine[0].from_name,
       tripName: trip.name,
@@ -158,7 +147,7 @@ async function remindTrip(
     jobs.push({
       personId,
       total: mine.reduce((s, d) => s + d.amount, 0),
-      message: { to: emailById.get(personId)!, ...mail, replyTo, ...(attachments.length > 0 ? { attachments } : {}) },
+      message: { to: emailById.get(personId)!, ...mail, replyTo },
     });
   }
 

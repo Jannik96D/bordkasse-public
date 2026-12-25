@@ -1,29 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("server-only", () => ({}));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
-vi.mock("@/lib/auth/get-current-person", () => ({ getCurrentPerson: vi.fn() }));
+import { describe, expect, it } from "vitest";
 
-import { savePaymentDetails } from "@/app/profile/payment-actions";
-import { getCurrentPerson } from "@/lib/auth/get-current-person";
-import { renderSettlementMail } from "@/lib/email/settlement-template";
-import { renderDebtRows, renderDebtText } from "@/lib/email/debt-lines";
-import { buildDebtPayment } from "@/lib/email/payment-options";
 import {
-  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl,
+  epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, normalizeWero, paymentReference, paypalUrl, planWeroOf,
 } from "@/lib/payments/details";
-import { openPaymentDetails, sealPaymentDetails } from "@/lib/payments/seal";
-import { getPaymentDetails } from "@/lib/payments/store";
-import { payableDebts } from "@/lib/payments/visible";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { createFakeSupabase } from "./helpers/fake-supabase";
-
-process.env.SUPABASE_SERVICE_ROLE_KEY ??= "test-schluessel";
 
 const IBAN = "DE89370400440532013000"; // offizielles Beispiel
-const ME = "aaaaaaaa-0000-4000-8000-000000000001";
 const details = { accountHolder: "Anna Müller", iban: IBAN, paypalHandle: "annaM", weroId: "+4915112345678" };
 
 describe("IBAN", () => {
@@ -65,21 +46,6 @@ describe("Wero", () => {
     "anna", "123", "0151 12x", "a@b", "a b@example.test", "+0151 12345678", "https://evil.example"])(
     "lehnt %s ab", (v) => expect(normalizeWero(v)).toBeUndefined());
   it("leer ist erlaubt", () => expect(normalizeWero(" ")).toBeNull());
-  it("Wero allein genügt, ohne IBAN und ohne QR-Code", async () => {
-    const { payment, attachments } = await buildDebtPayment(
-      { accountHolder: null, iban: null, paypalHandle: null, weroId: "+4915112345678" },
-      { amount: 5, tripName: "T", payerName: "Ben", cid: "x" });
-    const text = renderDebtText([{ counterparty_name: "Anna", amount: 5, direction: "owes", payment }]);
-    expect(text).toContain("Wero: +4915112345678");
-    expect(text).toContain("Verwendungszweck: T, Ben");
-    expect(text).not.toMatch(/IBAN|PayPal|null/);
-    expect(attachments).toEqual([]);
-  });
-  it("ohne Wero-Kontakt erwähnt die Mail Wero nicht", async () => {
-    const { payment } = await buildDebtPayment({ ...details, weroId: null }, { amount: 5, tripName: "T", payerName: "Ben", cid: "x" });
-    const debts = [{ counterparty_name: "Anna", amount: 5, direction: "owes" as const, payment }];
-    expect(renderDebtText(debts) + renderDebtRows(debts)).not.toContain("Wero");
-  });
 });
 
 describe("GiroCode", () => {
@@ -105,142 +71,17 @@ describe("GiroCode", () => {
   });
 });
 
-describe("savePaymentDetails", () => {
-  const form = (o: Record<string, string>) => {
-    const fd = new FormData();
-    for (const [k, v] of Object.entries(o)) fd.set(k, v);
-    return fd;
-  };
-  const setup = (rows: Record<string, unknown>[] = []) => {
-    const f = createFakeSupabase({ person_payment_details: rows });
-    vi.mocked(createAdminClient).mockReturnValue(f.client as never);
-    return f;
-  };
-  beforeEach(() => {
-    vi.mocked(getCurrentPerson).mockReset().mockResolvedValue({ id: ME } as never);
+describe("Wero-Kontakt aus dem Anzahlungsplan vorausfüllen", () => {
+  const plan = { advancer_person_id: "anna", wero_id: " +4915112345678 " };
+  it("nur bei der vorstreckenden Person selbst", () => {
+    expect(planWeroOf(plan, "skipper", "anna")).toBe("+4915112345678");
+    expect(planWeroOf(plan, "skipper", "skipper")).toBe("");
+    expect(planWeroOf(plan, "skipper", null)).toBe("");
   });
-
-  it("speichert für die angemeldete Person, eine mitgeschickte person_id zählt nicht", async () => {
-    const f = setup();
-    const res = await savePaymentDetails({ status: "idle" }, form({ iban: "de89 3704 0044 0532 0130 00", account_holder: "Anna  Müller", paypal: "@annaM", person_id: "fremd" }));
-    expect(res).toEqual({ status: "ok", cleared: false });
-    expect(f.rows("person_payment_details").map((r) => r.person_id)).toEqual([ME]);
-    expect(JSON.stringify(f.rows("person_payment_details"))).not.toMatch(/DE89|annaM|Müller/);
-    expect((await getPaymentDetails(f.client as never, [ME])).get(ME)).toEqual({ iban: IBAN, accountHolder: "Anna Müller", paypalHandle: "annaM", weroId: null });
+  it("ohne eigene Angabe streckt der Skipper vor", () =>
+    expect(planWeroOf({ ...plan, advancer_person_id: null }, "skipper", "skipper")).toBe("+4915112345678"));
+  it("ohne Plan oder ohne Kontakt leer", () => {
+    expect(planWeroOf(null, "anna", "anna")).toBe("");
+    expect(planWeroOf({ ...plan, wero_id: null }, "x", "anna")).toBe("");
   });
-  it.each([
-    [{ iban: "DE00", account_holder: "Anna" }, "iban"],
-    [{ iban: IBAN, account_holder: "" }, "account_holder"],
-    [{ paypal: "https://evil.example/x" }, "paypal"],
-    [{ wero: "anna" }, "wero"],
-  ])("lehnt %o ab und schreibt nichts", async (input, field) => {
-    const f = setup();
-    expect(await savePaymentDetails({ status: "idle" }, form(input as never))).toMatchObject({ status: "error", field });
-    expect(f.writes).toEqual([]);
-  });
-  it("nur Wero ist erlaubt", async () => {
-    const f = setup();
-    expect(await savePaymentDetails({ status: "idle" }, form({ wero: "0151 12345678" }))).toEqual({ status: "ok", cleared: false, wero: "+4915112345678" });
-    expect((await getPaymentDetails(f.client as never, [ME])).get(ME)).toMatchObject({ weroId: "+4915112345678", iban: null, accountHolder: null });
-  });
-  it("leere Felder löschen nur den eigenen Eintrag", async () => {
-    const f = setup([{ person_id: ME, sealed: "x" }, { person_id: "other", sealed: "x" }]);
-    expect(await savePaymentDetails({ status: "idle" }, form({}))).toEqual({ status: "ok", cleared: true });
-    expect(f.rows("person_payment_details").map((r) => r.person_id)).toEqual(["other"]);
-  });
-  it("ohne Anmeldung kein Schreibzugriff", async () => {
-    vi.mocked(getCurrentPerson).mockResolvedValue(null);
-    const f = setup();
-    expect((await savePaymentDetails({ status: "idle" }, form({ paypal: "x" }))).status).toBe("error");
-    expect(f.writes).toEqual([]);
-  });
-});
-
-describe("Zahlungsdaten in der Abrechnungsmail", () => {
-  const mail = async (direction: "owes" | "receives") => {
-    const { payment, attachments } = await buildDebtPayment(details, { amount: 50, tripName: "<b>Ostsee</b>", payerName: "Ben", cid: "giro-0" });
-    const r = renderSettlementMail({
-      recipientName: "Ben", tripName: "Ostsee", tripDates: "x", balance: -50, appUrl: "https://a.test", skipperName: "S", tripType: "sailing",
-      debts: [{ counterparty_name: "Anna", amount: 50, direction, payment }],
-    });
-    return { ...r, attachments };
-  };
-  it("zeigt der zahlenden Person IBAN, PayPal und QR, alles escaped", async () => {
-    const m = await mail("owes");
-    expect(m.html).toContain("DE89 3704 0044 0532 0130 00");
-    expect(m.html).toContain("https://paypal.me/annaM/50.00EUR");
-    expect(m.html).toContain(`cid:${m.attachments[0].cid}`);
-    expect(m.attachments[0].content.subarray(1, 4).toString()).toBe("PNG");
-    expect(m.html).not.toContain("<b>Ostsee</b>");
-    expect(m.text).toContain("IBAN: DE89");
-  });
-  it("zeigt sie der empfangenden Person nicht", async () => {
-    const m = await mail("receives");
-    expect(m.html + m.text).not.toContain("DE89");
-  });
-});
-
-it("getPaymentDetails: ein Lesefehler liefert eine leere Map statt zu werfen", async () => {
-  const f = createFakeSupabase({ person_payment_details: [{ person_id: ME, sealed: sealPaymentDetails(ME, details) }] });
-  f.failOn({ table: "person_payment_details", action: "select" });
-  expect((await getPaymentDetails(f.client as never, [ME])).size).toBe(0);
-});
-
-describe("payableDebts: wessen Zahlungsdaten sind sichtbar?", () => {
-  const debts = [{ from_person_id: "ben", to: "anna" }, { from_person_id: "carl", to: "anna" }];
-  const base = { debts, personId: "ben", announcedAt: "2026-06-11", changesPendingSince: null };
-  it("nur für die eigenen Schulden", () =>
-    expect(payableDebts(base)).toEqual({ visible: [debts[0]], waitingForUpdate: false }));
-  it.each([
-    ["Skipper ohne eigene Schuld", { personId: "skipper" }],
-    ["empfangende Person", { personId: "anna" }],
-    ["ohne Login", { personId: null }],
-    ["vor der Abrechnung", { announcedAt: null }],
-  ])("nichts für: %s", (_n, o) => expect(payableDebts({ ...base, ...o }).visible).toEqual([]));
-  it("nach einer Änderung erst wieder mit der Update-Mail", () =>
-    expect(payableDebts({ ...base, changesPendingSince: "2026-06-12" })).toEqual({ visible: [], waitingForUpdate: true }));
-});
-
-describe("Verschlüsselung", () => {
-  it("öffnet nur den unveränderten Inhalt derselben Person mit demselben Schlüssel", () => {
-    const sealed = sealPaymentDetails(ME, details)!;
-    expect(sealed).toMatch(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$/); // wie der DB-CHECK
-    expect(openPaymentDetails(ME, sealed)).toEqual(details);
-    expect(openPaymentDetails("andere-person", sealed)).toBeNull();
-    const [v, iv, tag, body] = sealed.split(".");
-    expect(openPaymentDetails(ME, [v, iv, tag, (body[0] === "A" ? "B" : "A") + body.slice(1)].join("."))).toBeNull();
-    expect(openPaymentDetails(ME, "DE89370400440532013000")).toBeNull();
-    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "anderer");
-    expect(openPaymentDetails(ME, sealed)).toBeNull();
-    vi.unstubAllEnvs();
-  });
-  it("ohne Schlüssel wird nicht gespeichert", () => {
-    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
-    expect(sealPaymentDetails(ME, details)).toBeNull();
-    vi.unstubAllEnvs();
-  });
-  it("gleiche Daten ergeben nie denselben Text", () =>
-    expect(sealPaymentDetails(ME, details)).not.toBe(sealPaymentDetails(ME, details)));
-});
-
-/**
- * Feste Vorgabe: Zahlungsdaten sieht nur die Person selbst und wer ihr Geld
- * schickt. Wer hier eine Stelle ergänzt, muss genau das dort sicherstellen.
- */
-it("Zahlungsdaten werden nur an den bekannten Stellen gelesen", () => {
-  const files = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-      e.isDirectory() ? files(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);
-  const readers = [...files("app"), ...files("lib"), ...files("components")]
-    .filter((f) => /\b(getPaymentDetails|readPaymentDetails|openPaymentDetails)\(/.test(readFileSync(f, "utf8")))
-    .map((f) => f.replaceAll("\\", "/"));
-  expect(readers.sort()).toEqual([
-    "app/profile/actions.ts", // eigener Datenexport
-    "app/profile/page.tsx", // eigenes Profil
-    "app/trips/[id]/debts/page.tsx", // zahlende Person (payableDebts)
-    "lib/actions/settlement.ts", // Abrechnungsmail, nur „du zahlst“-Zeilen
-    "lib/payments/seal.ts",
-    "lib/payments/store.ts",
-    "lib/settlement-reminders.ts", // Erinnerung an zahlende Personen
-  ]);
 });

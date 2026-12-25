@@ -18,27 +18,29 @@ ALTER TABLE transactions DROP CONSTRAINT IF EXISTS tx_deleted_pool;
 ALTER TABLE transactions ADD CONSTRAINT tx_deleted_pool
   CHECK (deleted_pool IS NULL OR deleted_pool IN ('bordkasse', 'tranche', 'item'));
 
--- ── 2. Zahlungsdaten (Wero / IBAN / PayPal) ────────────────────────────────────
--- Eigene Tabelle statt Spalten in persons_private: dort darf der Skipper die
--- Zeilen seiner Crew lesen, eine IBAN geht ihn nichts an. Kein Direktzugriff;
--- die App zeigt die Daten nur der Person selbst und denen, die ihr nach der
--- Abrechnung Geld schulden.
--- FK auf persons_private mit CASCADE: admin_delete_person_data löscht die
--- persons_private-Zeile (die persons-Zeile bleibt anonymisiert stehen) und
--- nimmt die Zahlungsdaten damit automatisch mit.
--- Der Inhalt ist verschlüsselt (lib/payments/seal.ts), der Schlüssel liegt nur
--- in der App: Backups und Datenbankzugriffe zeigen keine IBAN. Gelöscht wird,
--- sobald nach der Abrechnung alle gezahlt haben (lib/payments/retention.ts).
-CREATE TABLE IF NOT EXISTS person_payment_details (
-  person_id  UUID PRIMARY KEY REFERENCES persons_private(person_id) ON DELETE CASCADE,
+-- ── 2. Zahlungsdaten (Wero / IBAN / PayPal) ─────────────────────────────
+-- Je Törn und Person, erst nach der Abrechnung eingegeben. `payer_ids` = für
+-- wen die Person sie freigegeben hat (lib/payments/release.ts). Der Inhalt ist
+-- verschlüsselt (lib/payments/seal.ts), der Schlüssel liegt nur in der App:
+-- Backups und Datenbankzugriffe zeigen keine IBAN. Kein Direktzugriff für
+-- Nutzer. Gelöscht wird, sobald alle gezahlt haben (lib/payments/retention.ts).
+-- FKs mit CASCADE: Verlassen oder Löschen des Törns (trip_members) und
+-- Kontolöschung (persons_private; die Mitgliedschaft kann dabei bestehen
+-- bleiben) nehmen die Zeile mit.
+CREATE TABLE IF NOT EXISTS trip_payment_details (
+  trip_id    UUID NOT NULL,
+  person_id  UUID NOT NULL REFERENCES persons_private(person_id) ON DELETE CASCADE,
+  payer_ids  UUID[] NOT NULL,
   sealed     TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (trip_id, person_id),
+  FOREIGN KEY (trip_id, person_id) REFERENCES trip_members(trip_id, person_id) ON DELETE CASCADE,
   -- Gürtel gegen versehentlichen Klartext.
-  CONSTRAINT ppd_sealed CHECK (sealed ~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$')
+  CONSTRAINT tpd_sealed CHECK (sealed ~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]+$')
 );
-ALTER TABLE person_payment_details ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON person_payment_details FROM PUBLIC, anon, authenticated;
-GRANT ALL ON person_payment_details TO service_role;
+ALTER TABLE trip_payment_details ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON trip_payment_details FROM PUBLIC, anon, authenticated;
+GRANT ALL ON trip_payment_details TO service_role;
 
 -- ── 3. Einmalige Erinnerung an offene Schulden ──────────────────────────
 -- Dedup je Törn statt je Person: keine Personendaten, die der Purge räumen

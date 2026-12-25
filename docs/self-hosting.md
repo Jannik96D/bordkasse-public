@@ -703,6 +703,15 @@ Art, die auf Vercel nie auftritt — siehe `lib/auth/origin.ts` (gefixt, PR
 #239). Bei künftigen Env-Fallback-Ketten `||` statt `??` verwenden, wenn eine
 der Variablen aus einem Docker-`ARG` ohne Default stammen könnte.
 
+### Schlüssel für Zahlungsdaten (`PAYMENT_DETAILS_KEY`)
+
+Wero-Kontakt, IBAN und PayPal liegen verschlüsselt in `trip_payment_details`.
+Der Schlüssel darf nur in der App-Ressource stehen, nur zur Laufzeit
+(„Available at Buildtime" aus), nicht im Supabase-Stack und nicht in Backups:
+sonst wäre ein gestohlenes Backup wieder lesbar. Erzeugen mit
+`openssl rand -base64 32`. Ohne den Schlüssel blendet die App die Freigabe aus.
+Nach einem Wechsel sind gespeicherte Angaben unlesbar und werden neu eingegeben.
+
 ### Die beiden Crons
 
 `vercel.json` ist mit dem Cutover entfallen (es trug neben den beiden Crons

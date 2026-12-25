@@ -14,7 +14,6 @@ import { debtSettledPush } from "@/lib/notify/payloads";
 import { formatDate } from "@/lib/utils";
 import { appOrigin } from "@/lib/auth/origin";
 import { resolveReplyTo } from "@/lib/email/reply-to";
-import { deleteSettledPaymentDetails } from "@/lib/payments/retention";
 import { withinActionLimit } from "@/lib/auth/action-rate-limit";
 
 const ToggleSchema = z.object({
@@ -145,9 +144,6 @@ export async function toggleDebtSettled(input: {
       actor_person_id: auth.personId,
       payload: { from_person_id, to_person_id, amount: settledAmount },
     });
-
-    // Hat die empfangende Person jetzt alles, braucht niemand mehr ihre IBAN.
-    await deleteSettledPaymentDetails(supabase, to_person_id);
 
     // Beide Seiten per Mail benachrichtigen: Schuldner bekommt eine
     // Bestätigung, Gläubiger den Hinweis „X hat seine Zahlung abgehakt —
