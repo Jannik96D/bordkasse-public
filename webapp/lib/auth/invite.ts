@@ -6,6 +6,10 @@ import { resolveReplyTo } from "@/lib/email/reply-to";
 import { sendMail } from "@/lib/email/send";
 import { formatDate } from "@/lib/utils";
 
+/** Hinweis im Formular, wenn die Person gespeichert ist, die Mail aber nicht rausging. */
+export const INVITE_MAIL_FAILED_MSG =
+  "Gespeichert, aber die Einladung konnte nicht verschickt werden. Die Person kann sich trotzdem mit ihrer E-Mail-Adresse auf der Login-Seite anmelden.";
+
 /** Kurze Timeouts: der Versand hängt an der Formular-Antwort. */
 const TIMEOUTS = { connectionTimeoutMs: 10_000, greetingTimeoutMs: 10_000, socketTimeoutMs: 20_000 };
 

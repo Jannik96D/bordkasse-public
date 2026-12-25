@@ -81,6 +81,17 @@ describe("Häkchen setzen", () => {
 });
 
 describe("Häkchen entfernen", () => {
+  it("die Leitung darf ein fremdes Häkchen entfernen, Unbeteiligte nicht", async () => {
+    as(CARL);
+    const a = fake([paid]);
+    expect((await toggleDebtSettled({ ...base, settled: false, settlementId: PAY })).ok).toBe(false);
+    expect(a.rows("settled_debts")).toHaveLength(1);
+    as(CARL, true);
+    const b = fake([paid]);
+    expect((await toggleDebtSettled({ ...base, settled: false, settlementId: PAY })).ok).toBe(true);
+    expect(b.rows("settled_debts")).toHaveLength(0);
+  });
+
   it("löscht genau die Zahlung mit dieser ID", async () => {
     as(ANNA);
     const f = fake([paid, { ...paid, id: "aaaaaaaa-0000-4000-8000-000000000098" }]);

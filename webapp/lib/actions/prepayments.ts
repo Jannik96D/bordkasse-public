@@ -26,7 +26,7 @@ import {
 import { netPersonRates } from "@/lib/prepayments/net-rates";
 import { calculateObligations } from "@/lib/calc/prepayment-shares";
 import type { PrepaymentMember, PrepaymentCabin } from "@/lib/calc/prepayment-shares";
-import { sendInvitationMail } from "@/lib/auth/invite";
+import { INVITE_MAIL_FAILED_MSG, sendInvitationMail } from "@/lib/auth/invite";
 import { withinInviteLimit } from "@/lib/auth/action-rate-limit";
 import { appOrigin } from "@/lib/auth/origin";
 import { dbErr } from "@/lib/errors";
@@ -83,7 +83,7 @@ async function findEarlierSubmit(
 
 export type PrepaymentState =
   | { status: "idle" }
-  | { status: "ok"; duplicate?: boolean }
+  | { status: "ok"; duplicate?: boolean; warning?: string }
   | { status: "error"; message: string; field?: string; keyUsed?: boolean };
 
 // ────────────────────────────────────────────────────────────────────────
@@ -1749,6 +1749,7 @@ export async function replaceMember(
   // stünde ohne jede Möglichkeit da, sich je einzuloggen. Der auth_user_id-
   // Check ist retry-sicher: eine bisher unbestätigte Ghost-Person bleibt
   // NULL, bis sie sich tatsächlich einmal einloggt.
+  let inviteWarning: string | undefined;
   if (new_email) {
     const { data: newPersonRow } = await supabase
       .from("persons")
@@ -1757,13 +1758,15 @@ export async function replaceMember(
       .maybeSingle();
     // Slice 10: gleiches Einladungs-Limit wie inviteMember (30/h je Akteur+Törn);
     // bei Überschreitung bleibt die Person angelegt, nur der Link geht nicht raus.
-    if (!newPersonRow?.auth_user_id && (await withinInviteLimit(person.id, trip_id))) {
-      try {
-        await sendInvitationMail(supabase, {
+    if (!newPersonRow?.auth_user_id) {
+      const sent =
+        (await withinInviteLimit(person.id, trip_id)) &&
+        (await sendInvitationMail(supabase, {
           tripId: trip_id, personId: newPersonId, email: new_email, actorPersonId: person.id,
-        });
-      } catch (e) {
-        console.error("[bordkasse:invite]", e);
+        }));
+      if (!sent || !sent.ok) {
+        inviteWarning = INVITE_MAIL_FAILED_MSG;
+        console.error("[bordkasse:invite]", sent ? sent.message : "Limit erreicht");
       }
     }
   }
@@ -1789,7 +1792,7 @@ export async function replaceMember(
   revalidatePath(`/trips/${trip_id}/debts`);
   revalidatePath(`/trips/${trip_id}/transactions`);
   revalidatePath(`/trips/${trip_id}`);
-  return { status: "ok" };
+  return inviteWarning ? { status: "ok", warning: inviteWarning } : { status: "ok" };
 }
 
 // ────────────────────────────────────────────────────────────────────────

@@ -14,7 +14,7 @@ vi.mock("@/lib/auth/authz", () => ({
   isAdmin: vi.fn(),
 }));
 vi.mock("@/lib/auth/get-current-person", () => ({ getCurrentPerson: vi.fn() }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMail: vi.fn().mockResolvedValue({ ok: true }) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn().mockResolvedValue({ ok: true }) }));
 vi.mock("@/lib/auth/origin", () => ({
   resolveOrigin: vi.fn().mockReturnValue("https://example.test"),
   appOrigin: vi.fn().mockReturnValue("https://example.test"),

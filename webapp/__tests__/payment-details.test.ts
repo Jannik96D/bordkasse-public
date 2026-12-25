@@ -12,6 +12,7 @@ import {
   epcPayload, formatIban, isValidIban, normalizeIban, normalizePaypal, paymentReference, paypalUrl,
 } from "@/lib/payments/details";
 import { getPaymentDetails } from "@/lib/payments/store";
+import { payableDebts } from "@/lib/payments/visible";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createFakeSupabase } from "./helpers/fake-supabase";
 
@@ -35,9 +36,10 @@ describe("IBAN", () => {
 });
 
 describe("PayPal", () => {
-  it.each(["annaM", "@annaM", "paypal.me/annaM", "https://www.paypal.me/annaM/", "https://paypal.com/paypalme/annaM"])(
+  it.each(["annaM", "@annaM", "paypal.me/annaM", "https://www.paypal.me/annaM/", "https://paypal.com/paypalme/annaM",
+    "https://www.paypal.com/paypalme/annaM?country.x=DE&locale.x=de_DE"])(
     "%s → annaM", (v) => expect(normalizePaypal(v)).toBe("annaM"));
-  it.each(["https://evil.example/annaM", "anna@example.test", "a/b", "javascript:alert(1)", "paypal.me/a?x=1"])(
+  it.each(["https://evil.example/annaM", "anna@example.test", "a/b", "javascript:alert(1)", "annaM?x=1", "https://paypal.me.evil.example/annaM"])(
     "lehnt %s ab", (v) => expect(normalizePaypal(v)).toBeUndefined());
   it("leer ist erlaubt", () => expect(normalizePaypal(" ")).toBeNull());
   it("Link trägt den Betrag", () => expect(paypalUrl("annaM", 12.5)).toBe("https://paypal.me/annaM/12.50EUR"));
@@ -137,4 +139,19 @@ it("getPaymentDetails: ein Lesefehler liefert eine leere Map statt zu werfen", a
   const f = createFakeSupabase({ person_payment_details: [{ person_id: ME, iban: IBAN }] });
   f.failOn({ table: "person_payment_details", action: "select" });
   expect((await getPaymentDetails(f.client as never, [ME])).size).toBe(0);
+});
+
+describe("payableDebts: wessen Zahlungsdaten sind sichtbar?", () => {
+  const debts = [{ from_person_id: "ben", to: "anna" }, { from_person_id: "carl", to: "anna" }];
+  const base = { debts, personId: "ben", announcedAt: "2026-06-11", changesPendingSince: null };
+  it("nur für die eigenen Schulden", () =>
+    expect(payableDebts(base)).toEqual({ visible: [debts[0]], waitingForUpdate: false }));
+  it.each([
+    ["Skipper ohne eigene Schuld", { personId: "skipper" }],
+    ["empfangende Person", { personId: "anna" }],
+    ["ohne Login", { personId: null }],
+    ["vor der Abrechnung", { announcedAt: null }],
+  ])("nichts für: %s", (_n, o) => expect(payableDebts({ ...base, ...o }).visible).toEqual([]));
+  it("nach einer Änderung erst wieder mit der Update-Mail", () =>
+    expect(payableDebts({ ...base, changesPendingSince: "2026-06-12" })).toEqual({ visible: [], waitingForUpdate: true }));
 });

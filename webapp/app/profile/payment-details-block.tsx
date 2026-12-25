@@ -52,14 +52,14 @@ export function PaymentDetailsBlock({
     <section id="zahlungsdaten" className="mt-8 border-t border-rule pt-6">
       <h2 className="text-sm font-semibold text-primary">Zahlungsdaten</h2>
       <p className="mt-1 text-xs text-ink-soft">
-        Freiwillig. Wer dir nach einer Abrechnung Geld schuldet, sieht diese Angaben in der App und in der
-        Abrechnungsmail. Sonst niemand, auch der Skipper nicht.
+        Freiwillig. Wer dir laut einer verschickten Abrechnung Geld schuldet, sieht diese Angaben in der App
+        und in der Abrechnungsmail.
       </p>
       <form action={formAction} className="mt-4 space-y-4">
         {field("iban", "IBAN", null, { autoComplete: "off", spellCheck: false, maxLength: 60, autoCapitalize: "characters" })}
         {field("account_holder", "Konto läuft auf", null, { autoComplete: "name", maxLength: 70 })}
         {field("paypal", "PayPal.Me-Name", "Steht in deinem PayPal.Me-Link hinter paypal.me/", {
-          autoComplete: "off", spellCheck: false, autoCapitalize: "none", maxLength: 80,
+          autoComplete: "off", spellCheck: false, autoCapitalize: "none", maxLength: 200,
         })}
         {state.status === "error" && (
           <p id="pay-error" className="text-sm text-danger" role="alert">

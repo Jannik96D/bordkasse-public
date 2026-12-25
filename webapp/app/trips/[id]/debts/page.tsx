@@ -10,6 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { formatIban, paymentReference, paypalUrl } from "@/lib/payments/details";
 import { giroCodePng } from "@/lib/payments/qr";
 import { getPaymentDetails } from "@/lib/payments/store";
+import { payableDebts } from "@/lib/payments/visible";
 import { getSurpluses } from "@/lib/queries/surplus";
 import { tripVocab } from "@/lib/trip-vocab";
 import { SettlementStatus } from "@/components/settlement-status";
@@ -57,10 +58,13 @@ export default async function DebtsPage({
   const surplusIncluded = (await getSurpluses(id)).length > 0;
   const total = debts.reduce((a, d) => a + d.amount, 0);
 
-  // Zahlungsdaten nur für die EIGENEN offenen Überweisungen und erst nach der
-  // Abrechnung (vorher ändern sich die Beträge noch). `debts` kommt über RLS,
-  // wer nicht zur Crew gehört, hat hier keine.
-  const myDebts = settlementAnnounced && person ? debts.filter((d) => d.from_person_id === person.id) : [];
+  // `debts` kommt über RLS: wer nicht zur Crew gehört, hat hier keine.
+  const { visible: myDebts, waitingForUpdate } = payableDebts({
+    debts,
+    personId: person?.id,
+    announcedAt: trip?.settlement_announced_at,
+    changesPendingSince: trip?.changes_pending_since,
+  });
   const iReceive = settlementAnnounced && !!person && debts.some((d) => d.to_person_id === person.id);
   const paymentDetails =
     person && (myDebts.length > 0 || iReceive)
@@ -133,6 +137,13 @@ export default async function DebtsPage({
         </p>
       )}
 
+      {waitingForUpdate && (
+        <p className="mb-4 rounded-md bg-paper-soft p-3 text-sm text-ink-soft">
+          Seit der Abrechnung hat sich etwas geändert. Hinterlegte Zahlungsdaten
+          erscheinen hier, sobald die Update-Mail verschickt ist.
+        </p>
+      )}
+
       <ul className="space-y-2" aria-label="Offene Überweisungen">
         {debts.map((d) => (
           <li
@@ -173,7 +184,7 @@ export default async function DebtsPage({
           </h2>
           <ul className="space-y-2">
             {settled.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-md border border-rule bg-paper-soft p-3 opacity-60">
+              <li key={p.id} className="flex items-center gap-3 rounded-md border border-rule bg-paper-soft p-3">
                 <DebtCheckbox
                   tripId={id}
                   fromPersonId={p.from_person_id}
@@ -186,12 +197,13 @@ export default async function DebtsPage({
                   fromName={name(p.from_person_id)}
                   toName={name(p.to_person_id)}
                 />
-                <div className="flex flex-1 items-center gap-2">
+                {/* Blass nur der Text: läge die Deckkraft auf der Zeile, wäre auch der Dialog der Checkbox durchscheinend. */}
+                <div className="flex flex-1 items-center gap-2 opacity-60">
                   <span className="font-medium line-through">{name(p.from_person_id)}</span>
                   <ArrowRight className="h-4 w-4 text-ink-soft" />
                   <span className="font-medium line-through">{name(p.to_person_id)}</span>
                 </div>
-                <span className="font-semibold tabular-nums text-ink-soft line-through">{formatEuro(p.amount)}</span>
+                <span className="font-semibold tabular-nums text-ink-soft line-through opacity-60">{formatEuro(p.amount)}</span>
               </li>
             ))}
           </ul>

@@ -18,7 +18,7 @@ function setup(trip: Row = {}, debts = [debt("Ben", "Anna", 50), debt("Carl", "A
   const f = createFakeSupabase({
     trips: [{
       id: "t1", name: "Ostsee", start_date: "2026-06-01", end_date: "2026-06-10", trip_type: "sailing", skipper_id: "Anna",
-      settlement_mail_sent_at: ago(8), last_settlement_resend_at: null, debt_reminded_at: null, retention_purged_at: null, ...trip,
+      settlement_mail_sent_at: ago(8), last_settlement_resend_at: null, debt_reminded_at: null, retention_purged_at: null, changes_pending_since: null, ...trip,
     }],
     persons_private: [{ person_id: "Anna", email: "anna@example.test" }, { person_id: "Ben", email: "ben@example.test" }],
     person_payment_details: [{ person_id: "Anna", account_holder: "Anna M", iban: "DE89370400440532013000", paypal_handle: null }],
@@ -62,9 +62,16 @@ describe("runDebtReminders", () => {
     ["Abrechnung zu frisch", { settlement_mail_sent_at: ago(3) }],
     ["Abrechnung nie zugestellt", { settlement_mail_sent_at: null }],
     ["schon gelöscht", { retention_purged_at: ago(1) }],
+    ["Update-Mail steht noch aus", { changes_pending_since: ago(1) }],
     ["schon erinnert", { debt_reminded_at: ago(1) }],
   ])("keine Mail: %s", async (_n, trip) => {
     await run(setup(trip));
+    expect(sendMails).not.toHaveBeenCalled();
+  });
+  it("ein paralleler Lauf hat den Törn schon: keine zweite Mail", async () => {
+    const f = setup();
+    f.onFrom("persons_private", 1, () => { f.rows("trips")[0].debt_reminded_at = ago(0); });
+    await run(f);
     expect(sendMails).not.toHaveBeenCalled();
   });
   it("nichts offen: nichts vormerken", async () => {

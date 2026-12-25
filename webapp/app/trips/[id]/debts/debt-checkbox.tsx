@@ -66,7 +66,7 @@ export function DebtCheckbox({
           !(await confirm({
             title: next ? "Stellvertretend abhaken?" : "Häkchen entfernen?",
             body: next
-              ? `Hat ${fromName} die ${formatEuro(amount)} an ${toName} bezahlt? Beide bekommen eine Mail, dass du das abgehakt hast.`
+              ? `Hat ${fromName} die ${formatEuro(amount)} an ${toName} bezahlt? Wer eine E-Mail-Adresse hinterlegt hat, bekommt eine Mail, dass du das abgehakt hast.`
               : `Die Zahlung von ${fromName} an ${toName} über ${formatEuro(amount)} gilt danach wieder als offen.`,
             confirmLabel: next ? "Abhaken" : "Entfernen",
           }))
@@ -94,7 +94,7 @@ export function DebtCheckbox({
             const failed = res.mailsFailed ?? 0;
             // notified=false: keine Benachrichtigung verschickt (schon bezahlt,
             // Limit erreicht) → neutral, nicht „… benachrichtigt" behaupten.
-            if (res.notified === false) {
+            if (res.notified === false || (res.mailsSent === 0 && failed === 0)) {
               show("Als bezahlt markiert.", { variant: "success" });
               return;
             }

@@ -29,7 +29,7 @@ vi.mock("@/lib/auth/origin", () => ({
   resolveOrigin: vi.fn(() => "https://bordkasse.dieter.ms"),
   appOrigin: vi.fn(() => "https://bordkasse.dieter.ms"),
 }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMail: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/notify/web-push", () => ({ sendPushToPersons: vi.fn(async () => undefined) }));
 vi.mock("@/lib/notify/recipients", () => ({ pushRecipients: vi.fn(() => []) }));

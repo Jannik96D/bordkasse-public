@@ -11,7 +11,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/auth/authz", () => ({ requireSkipperOrAdmin: vi.fn(), isAdmin: vi.fn() }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMail: vi.fn(async () => undefined) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn(async () => undefined) }));
 
 import { updateMember } from "@/lib/actions/trip-members";
 import { isAdmin, requireSkipperOrAdmin } from "@/lib/auth/authz";

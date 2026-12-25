@@ -1340,7 +1340,11 @@ export async function deleteTransaction(
   return {
     ok: true,
     wasKaution,
-    restorable: !existing.item_id && !(existing.type === "credit" && existing.tranche_id),
+    // Dieselben Regeln wie in restoreTransaction, sonst liefe „Rückgängig" in
+    // eine Fehlermeldung.
+    restorable:
+      !existing.item_id &&
+      (!existing.tranche_id || (existing.type === "expense" && (await requireSkipperAdminOrAdvancer(tripId)).ok)),
   };
 }
 
@@ -1413,6 +1417,10 @@ export async function restoreTransaction(
   const participantIds = (parts ?? []).map((p) => p.person_id as string);
 
   const payer = tx.type === "expense" ? tx.paid_by : tx.credit_from;
+  // Nach dem Zusammenführen zweier Personen möglich: von A an A.
+  if (tx.type === "credit" && tx.credit_from && tx.credit_from === tx.credit_to) {
+    return { ok: false, message: `Diese Gutschrift geht inzwischen an dieselbe Person. ${again}` };
+  }
   const needsParticipants = tx.split_type === "individual" || tx.split_type === "per_person";
   const incomplete =
     !payer ||
@@ -1434,26 +1442,34 @@ export async function restoreTransaction(
     }
   }
 
-  // `deleted_at` im Filter: von zwei gleichzeitigen Klicks schreibt nur einer.
-  const { data: restored, error } = await supabase
+  // Der Filter wiederholt den gelesenen Stand: von zwei gleichzeitigen Klicks
+  // schreibt nur einer, und eine inzwischen gelöschte Rate (FK setzt
+  // tranche_id auf NULL) lässt die Überweisung nicht in die Bordkasse rutschen.
+  let update = supabase
     .from("transactions")
     .update({ deleted_at: null, deleted_pool: null })
     .eq("id", transactionId)
     .eq("trip_id", tripId)
-    .not("deleted_at", "is", null)
-    .select("id");
+    .eq("deleted_pool", tx.deleted_pool)
+    .not("deleted_at", "is", null);
+  if (fromPool) update = update.eq("tranche_id", tx.tranche_id);
+  const { data: restored, error } = await update.select("id");
   if (error) return { ok: false, message: dbErrorMessage(error, "Wiederherstellen fehlgeschlagen. Bitte erneut versuchen.") };
-  if (restored && restored.length > 0) {
-    await logAudit(supabase, {
-      table_name: "transactions",
-      operation: "UPDATE",
-      record_id: transactionId,
-      trip_id: tripId,
-      actor_person_id: auth.personId,
-      payload: { restored: true },
-    });
-    await markPostSettlementChange(supabase, tripId);
+  if (!restored || restored.length === 0) {
+    const { data: now } = await supabase
+      .from("transactions").select("deleted_at").eq("id", transactionId).eq("trip_id", tripId).maybeSingle();
+    if (now && !now.deleted_at) return { ok: true };
+    return { ok: false, message: "Gerade wurde gleichzeitig etwas geändert. Bitte Seite neu laden." };
   }
+  await logAudit(supabase, {
+    table_name: "transactions",
+    operation: "UPDATE",
+    record_id: transactionId,
+    trip_id: tripId,
+    actor_person_id: auth.personId,
+    payload: { restored: true },
+  });
+  await markPostSettlementChange(supabase, tripId);
   revalidatePath(`/trips/${tripId}`);
   revalidatePath(`/trips/${tripId}/transactions`);
   revalidatePath(`/trips/${tripId}/balance`);

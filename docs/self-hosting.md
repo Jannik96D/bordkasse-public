@@ -1000,7 +1000,7 @@ Alles andere fällt in die Catch-all `/auth/v1/`, deren ACL nur noch die Gruppe
 `admin` (Service-Role-Key) zulässt → anon bekommt **403**. Über `admin` laufen
 Kontoanlage (`ensureAuthUser`) und der Magic-Link-Versand: `signInWithOtp`
 nutzt seit Slice 2 `lib/supabase/otp-mailer.ts` (Service-Role-Key, cookielos)
-in der Login-Action und in `sendInvitationMagicLink`. Die 403 kommt bewusst
+in der Login-Action. Die 403 kommt bewusst
 aus der ACL und nicht aus `request-termination`: Routing passiert vor der
 Authentifizierung, eine Terminierungs-Route würde auch den Service-Role-Key
 aussperren.

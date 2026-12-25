@@ -77,7 +77,10 @@ export async function runDebtReminders(
       .select("id, name, start_date, end_date, trip_type, settlement_mail_sent_at, last_settlement_resend_at")
       .not("settlement_mail_sent_at", "is", null)
       .is("debt_reminded_at", null)
-      .is("retention_purged_at", null);
+      .is("retention_purged_at", null)
+      // Seit der Abrechnung geändert, Update-Mail noch nicht raus: die Beträge
+      // passten nicht zur letzten Mail. Mit der Update-Mail beginnt die Woche neu.
+      .is("changes_pending_since", null);
     if (error) {
       fail("Laden der Törns fehlgeschlagen", error.message);
       return result;

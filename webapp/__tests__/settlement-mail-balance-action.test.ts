@@ -49,6 +49,30 @@ describe("announceSettlement — Saldo vs. Zahlungsplan", () => {
   });
 });
 
+describe("announceSettlement — Zahlungsdaten", () => {
+  it("bekommt nur die zahlende Person, mit QR-Anhang", async () => {
+    vi.mocked(sendMails).mockClear();
+    const fake = createFakeSupabase({
+      trips: [{ id: "t", name: "T", start_date: "2026-06-01", end_date: "2026-06-10", settlement_announced_at: null, trip_type: "sailing" }],
+      trip_members: [{ trip_id: "t", person_id: "anna" }, { trip_id: "t", person_id: "ben" }],
+      persons_private: [{ person_id: "anna", email: "anna@example.test" }, { person_id: "ben", email: "ben@example.test" }],
+      person_payment_details: [
+        { person_id: "anna", account_holder: "Anna", iban: "GB82WEST12345698765432", paypal_handle: null },
+        { person_id: "ben", account_holder: "Ben", iban: "DE89370400440532013000", paypal_handle: null },
+      ],
+      audit_log: [],
+    });
+    vi.mocked(createAdminClient).mockReturnValue(fake.client as never);
+    await announceSettlement("t");
+    const mails = vi.mocked(sendMails).mock.calls[0][0];
+    const to = (a: string) => mails.find((m) => m.to === a)!;
+    expect(to("anna@example.test").html).toContain("DE89 3704");
+    expect(to("anna@example.test").attachments).toHaveLength(1);
+    expect(to("ben@example.test").html).not.toMatch(/DE89|GB82/);
+    expect(to("ben@example.test").attachments).toBeUndefined();
+  });
+});
+
 describe("announceSettlement — fail-loud bei leerer/fehlerhafter Bilanz (Delta 4)", () => {
   it("bricht ab, wenn die Bilanz leer ist, obwohl es Crew gibt", async () => {
     const q = await import("@/lib/queries/balances");

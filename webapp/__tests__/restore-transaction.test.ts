@@ -73,6 +73,7 @@ describe("restoreTransaction", () => {
     ["Überweisung mit Rate ohne passende Rolle", { deleted_pool: "tranche", tranche_id: RATE }, () => as(BEN)],
     ["„An Bord“ außerhalb des Törns", { split_type: "on_board", date: "2026-07-01" }, () => as(BEN)],
     ["individuell ohne Beteiligte", { split_type: "individual" }, () => as(BEN)],
+    ["Gutschrift von A an A", { type: "credit", split_type: null, paid_by: null, credit_from: BEN, credit_to: BEN }, () => as(ANNA, true)],
     ["anonymisierte Buchung", { paid_by: null }, () => as(ANNA, true)],
   ])("lehnt ab: %s", async (_n, tx, login) => {
     const f = setup(tx);
@@ -99,12 +100,28 @@ describe("restoreTransaction", () => {
   });
 });
 
+it("Rate verschwindet zwischen Prüfung und Schreiben: nichts rutscht in die Bordkasse", async () => {
+  const f = setup({ deleted_pool: "tranche", tranche_id: RATE });
+  as(ANNA, true);
+  f.onFrom("transaction_participants", 1, () => { f.rows("transactions")[0].tranche_id = null; });
+  expect((await restoreTransaction(TX, TRIP)).ok).toBe(false);
+  stillDeleted(f);
+});
+
 describe("deleteTransaction meldet Fehler", () => {
   it("Schreibfehler", async () => {
     const f = setup({ deleted_at: null, deleted_pool: null });
     f.failOn({ table: "transactions", action: "update" });
     expect(await deleteTransaction(TX, TRIP)).toMatchObject({ ok: false, message: expect.stringContaining("Löschen fehlgeschlagen") });
     expect(f.rows("audit_log")).toEqual([]);
+  });
+  it("„Rückgängig“ für eine Überweisung mit Rate nur mit passender Rolle", async () => {
+    const tx = { tranche_id: RATE, deleted_at: null, deleted_pool: null };
+    setup(tx);
+    expect(await deleteTransaction(TX, TRIP)).toMatchObject({ ok: true, restorable: false });
+    as(ANNA, true);
+    setup(tx);
+    expect(await deleteTransaction(TX, TRIP)).toMatchObject({ ok: true, restorable: true });
   });
   it("Einzahlungen sind nicht wiederherstellbar", async () => {
     setup({ type: "credit", credit_from: BEN, credit_to: ANNA, tranche_id: RATE, deleted_at: null, deleted_pool: null });

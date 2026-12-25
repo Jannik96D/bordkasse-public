@@ -40,8 +40,10 @@ export function formatIban(iban: string): string {
 export function normalizePaypal(raw: string): string | null | undefined {
   const v = raw.trim();
   if (!v) return null;
-  const m = /^(?:(?:https?:\/\/)?(?:www\.)?(?:paypal\.me|paypal\.com\/paypalme)\/|@)?([A-Za-z0-9]{1,20})\/?$/i.exec(v);
-  return m ? m[1] : undefined;
+  // Geteilte Links tragen oft Parameter (?country.x=DE…): nur bei einer
+  // PayPal-Adresse abschneiden, sonst bleibt das Fragezeichen ein Fehler.
+  const m = /^(?:(?:https?:\/\/)?(?:www\.)?(?:paypal\.me|paypal\.com\/paypalme)\/([A-Za-z0-9]{1,20})\/?(?:[?#].*)?|@?([A-Za-z0-9]{1,20}))$/i.exec(v);
+  return m ? (m[1] ?? m[2]) : undefined;
 }
 
 export function paypalUrl(handle: string, amount: number): string {

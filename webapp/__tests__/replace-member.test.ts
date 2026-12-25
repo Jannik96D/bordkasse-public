@@ -41,7 +41,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn() }));
-vi.mock("@/lib/auth/invite", () => ({ sendInvitationMail: vi.fn().mockResolvedValue({ ok: true }) }));
+vi.mock("@/lib/auth/invite", () => ({ INVITE_MAIL_FAILED_MSG: "x", sendInvitationMail: vi.fn().mockResolvedValue({ ok: true }) }));
 vi.mock("@/lib/auth/action-rate-limit", () => ({ withinInviteLimit: vi.fn().mockResolvedValue(true) }));
 vi.mock("@/lib/auth/origin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/origin")>()),
@@ -1041,7 +1041,7 @@ describe("replaceMember — Einladungs-Limit (Slice 10)", () => {
     vi.mocked(withinInviteLimit).mockResolvedValue(false);
     mockedAdminClient.mockReturnValue(makeSupabase([], [CONFIRMED_PAYMENT]) as never);
     const res = await replaceMember({ status: "idle" }, replaceFormData({ new_email: "neu@example.com" }));
-    expect(res).toEqual({ status: "ok" });
+    expect(res).toEqual({ status: "ok", warning: "x" });
     expect(sendInvitationMail).not.toHaveBeenCalled();
   });
 });

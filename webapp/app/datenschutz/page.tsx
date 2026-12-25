@@ -57,8 +57,8 @@ export default function DatenschutzPage() {
             </li>
             <li>
               <strong>Zahlungsdaten (freiwillig)</strong>: IBAN mit Kontoinhaber und
-              PayPal.Me-Name, wenn du sie im Profil hinterlegst. Sie sehen nur Personen,
-              die dir nach einer Abrechnung Geld schulden, in der App und in der
+              PayPal.Me-Name, wenn du sie im Profil hinterlegst. Sehen kann sie, wer dir
+              laut einer verschickten Abrechnung Geld schuldet: in der App und in der
               Abrechnungs- oder Erinnerungsmail. Du kannst sie jederzeit löschen, mit
               deinem Konto werden sie ebenfalls gelöscht.
             </li>
