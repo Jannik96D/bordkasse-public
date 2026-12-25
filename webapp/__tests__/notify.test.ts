@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("web-push", () => ({
-  default: { setVapidDetails: vi.fn(), sendNotification: vi.fn() },
+  setVapidDetails: vi.fn(),
+  sendNotification: vi.fn(),
 }));
 
 import {
@@ -155,7 +156,7 @@ describe("sendPushToPersons", () => {
   });
 
   it("schickt an alle Geräte-Abos der Personen", async () => {
-    const webpush = (await import("web-push")).default;
+    const webpush = await import("web-push");
     (webpush.sendNotification as Mock).mockResolvedValue({ statusCode: 201 });
     const { sendPushToPersons } = await import("@/lib/notify/web-push");
 
@@ -169,7 +170,7 @@ describe("sendPushToPersons", () => {
   });
 
   it("löscht tote Abos (HTTP 410) und zählt sie als removed, nicht failed", async () => {
-    const webpush = (await import("web-push")).default;
+    const webpush = await import("web-push");
     (webpush.sendNotification as Mock).mockRejectedValue({ statusCode: 410 });
     const { sendPushToPersons } = await import("@/lib/notify/web-push");
 
@@ -183,7 +184,7 @@ describe("sendPushToPersons", () => {
   });
 
   it("echte Zustellfehler (500) zählen als failed, werfen aber nicht", async () => {
-    const webpush = (await import("web-push")).default;
+    const webpush = await import("web-push");
     (webpush.sendNotification as Mock).mockRejectedValue({ statusCode: 500 });
     const { sendPushToPersons } = await import("@/lib/notify/web-push");
 
@@ -196,7 +197,7 @@ describe("sendPushToPersons", () => {
   });
 
   it("ohne Empfänger oder ohne VAPID ein No-Op (kein web-push-Call)", async () => {
-    const webpush = (await import("web-push")).default;
+    const webpush = await import("web-push");
     const { sendPushToPersons } = await import("@/lib/notify/web-push");
 
     // Keine Personen.
@@ -217,7 +218,7 @@ describe("sendPushToPersons", () => {
   });
 
   it("wirft NICHT bei ungültiger VAPID-Konfiguration (setVapidDetails throws)", async () => {
-    const webpush = (await import("web-push")).default;
+    const webpush = await import("web-push");
     // Malformter Key/Subject in Env → setVapidDetails wirft. Das darf den
     // aufrufenden Action-Pfad NICHT sprengen (Vertrag wie sendMail).
     (webpush.setVapidDetails as Mock).mockImplementationOnce(() => {
@@ -227,5 +228,18 @@ describe("sendPushToPersons", () => {
     const res = await sendPushToPersons(makeSupabase([sub("s1")]) as never, ["p1"], payload);
     expect(res).toEqual({ sent: 0, failed: 0, removed: 0 });
     expect((webpush.sendNotification as Mock).mock.calls.length).toBe(0);
+  });
+});
+
+// Alle anderen Tests mocken web-push und merken einen Export-Wechsel des Pakets
+// nicht (Version 4 hat den Default-Export entfernt, Typen und CI blieben grün).
+describe("echtes web-push", () => {
+  it("bietet die benannten Exporte, die lib/notify/web-push.ts nutzt", async () => {
+    const real = await vi.importActual<typeof import("web-push")>("web-push");
+    const keys = real.generateVAPIDKeys();
+    expect(() =>
+      real.setVapidDetails("mailto:test@example.com", keys.publicKey, keys.privateKey),
+    ).not.toThrow();
+    expect(typeof real.sendNotification).toBe("function");
   });
 });

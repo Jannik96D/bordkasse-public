@@ -449,7 +449,10 @@ in [`lib/actions/prepayments.ts`](../webapp/lib/actions/prepayments.ts)). Für d
 Anzahlung gilt in beiden Modi die Annahme aus der Iteration: **„Ersatz übernimmt
 Anzahlung direkt"** — B hat A privat ausbezahlt, deshalb wandern Soll UND bereits
 geleistete Zahlungen auf B. Die App bildet die private Rückzahlung B → A bewusst
-nicht ab; sie steht nur als `transferred_sum` im Audit-Log.
+nicht ab; sie steht nur als `transferred_sum` im Audit-Log. Hatte A von der
+vorstreckenden Person schon etwas mit Rate zurückbekommen, wandert in Modus 2
+auch diese Rückzahlung auf B (`v_pool_credits.is_refund`), sonst bekäme B den
+Betrag ein zweites Mal gut. In Modus 1 blockiert sie den Wechsel.
 
 Der Skipper wählt im Formular explizit einen von zwei Modi.
 
@@ -1279,9 +1282,10 @@ Vorgabe des Nutzers: sehen darf sie nur die Person selbst und wer ihr Geld schic
 - **Speicher:** `trip_payment_details` mit `purpose = 'prepayment'`, verschlüsselt, kein Direktzugriff für Eingeloggte (`lib/payments/prepayment.ts`). Die Freigabe nach der Abrechnung ist eine eigene Zeile (`'settlement'`) mit eigenem Verschlüsselungskontext, sonst gelten dieselben Regeln und dasselbe Formular (`components/payment-release.tsx`).
 - **Eintragen und freigeben:** nur die Person selbst, der jemand einen Anteil schuldet, auf der Seite „Anzahlungen“. Sie hakt Personen mit Betrag an. Neue Zahlende brauchen eine neue Freigabe, Personen ohne Login bekommen keine.
 - **Sehen:** Freigabe UND offener Anteil, geprüft bei jedem Aufklappen (`loadPrepaymentInfo` → `prepaymentInfoFor`). Ein Anteil allein genügt nicht: Skipper und Admin könnten sich sonst selbst einen Cent zuteilen und mitlesen.
+- **Restrisiko:** Die App weiß nur, dass sich jemand mit der hinterlegten Adresse angemeldet hat, nicht wer. Trägt ein Skipper bei einer Person eine eigene Adresse ein und meldet sich damit an, sieht er deren Freigaben.
 - **Betrag:** beim Plan die früheste offene Rate aus `netPersonRates`, sonst der offene Rest; schon Gemeldetes ist abgezogen.
 - **Löschen:** etwa zwei Tage, nachdem abgerechnet ist und niemand der Person mehr etwas schuldet, spätestens 30 Tage nach Törnende; dazu selbst, bei Austritt, Konto- und Törnlöschung (`lib/payments/retention.ts`). Bis zur Abrechnung bleiben sie gespeichert, damit das Freigabeformular danach ausgefüllt ist (`loadOwnPaymentDetails`).
-- **0069 leert `wero_id`**, ein Trigger hält die Spalte leer (die alte App schriebe sie bis zum Deploy weiter). SQL kann nicht verschlüsseln, der Schlüssel liegt nur in der App: vorhandene Kontakte werden einmal neu eingetragen. Betroffene vorher zählen: `SELECT count(*) FROM prepayment_plan WHERE wero_id IS NOT NULL;`
+- **0069 leert `wero_id`**, ein Trigger hält die Spalte leer (die alte App schriebe sie bis zum Deploy weiter). SQL kann nicht verschlüsseln, der Schlüssel liegt nur in der App: vorhandene Kontakte werden einmal neu eingetragen. Wer den alten Kontakt noch braucht, schaut ihn vor dem Deploy im Anzahlungs-Wizard nach.
 - `prepayment_tranches.wero_request_link` ist unbenutzt. Wero hat keine öffentliche Schnittstelle für Zahlungslinks.
 
 ## Sichtbarkeit

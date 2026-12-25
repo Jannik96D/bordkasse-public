@@ -154,10 +154,10 @@ export async function toggleDebtSettled(input: {
     let mailsFailed = 0;
     let notified = false;
     // Slice 10: „bezahlt → offen → bezahlt" wäre ein echter Wechsel und würde
-    // jedes Mal mailen. Deshalb zusätzlich 10 Benachrichtigungen pro Stunde je
-    // (Akteur, Törn); darüber wird das Häkchen trotzdem gespeichert, nur
+    // jedes Mal mailen. Deshalb zusätzlich 30 Benachrichtigungen pro Stunde je
+    // (Akteur, Törn), genug, um alle Zahlungen eines Törns stellvertretend abzuhaken; darüber wird das Häkchen trotzdem gespeichert, nur
     // Mail/Push entfallen (neutral, kein Fehler). Fail-open bei DB-Fehler.
-    const notifyAllowed = await withinActionLimit(`debt-mail:${auth.personId}:${trip_id}`, 10, 60 * 60);
+    const notifyAllowed = await withinActionLimit(`debt-mail:${auth.personId}:${trip_id}`, 30, 60 * 60);
     try {
       if (!notifyAllowed) throw new Error("debt-mail-limit");
       const res = await sendDebtSettledMails(supabase, {

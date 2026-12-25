@@ -8,7 +8,14 @@
 -- Test: supabase/tests/crew_komfort_test.sql
 -- ═══════════════════════════════════════════════════════════════════════
 
--- ── 1. Gelöschte Buchungen wiederherstellen ─────────────────────────────
+-- ── 1. Einmalige Erinnerung an offene Schulden ──────────────────────────
+-- Dedup je Törn statt je Person: keine Personendaten, die der Purge räumen
+-- müsste. Steht zuerst, damit die Sperren in derselben Reihenfolge kommen wie
+-- beim Lesen der Bilanz-Views (trips vor transactions), sonst droht ein Deadlock
+-- mit der noch laufenden App.
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS debt_reminded_at TIMESTAMPTZ;
+
+-- ── 2. Gelöschte Buchungen wiederherstellen ─────────────────────────────
 -- Zu welchem Topf gehörte die Buchung beim Löschen? Wird danach die Rate
 -- gelöscht, nullt der FK `tranche_id`, und eine Anbieter-Überweisung käme als
 -- gewöhnliche Bordkasse-Ausgabe zurück. NULL = nicht wiederherstellbar
@@ -18,7 +25,7 @@ ALTER TABLE transactions DROP CONSTRAINT IF EXISTS tx_deleted_pool;
 ALTER TABLE transactions ADD CONSTRAINT tx_deleted_pool
   CHECK (deleted_pool IS NULL OR deleted_pool IN ('bordkasse', 'tranche', 'item'));
 
--- ── 2. Zahlungsdaten (Wero / IBAN / PayPal) ─────────────────────────────
+-- ── 3. Zahlungsdaten (Wero / IBAN / PayPal) ─────────────────────────────
 -- Je Törn und Person, erst nach der Abrechnung eingegeben. `payer_ids` = für
 -- wen die Person sie freigegeben hat (lib/payments/release.ts). Der Inhalt ist
 -- verschlüsselt (lib/payments/seal.ts), der Schlüssel liegt nur in der App:
@@ -62,8 +69,3 @@ CREATE TRIGGER prepayment_plan_no_wero BEFORE INSERT OR UPDATE ON prepayment_pla
   FOR EACH ROW EXECUTE FUNCTION drop_plain_wero();
 COMMENT ON COLUMN prepayment_plan.wero_id IS
   'Seit 0069 unbenutzt und immer NULL. Zahlungsdaten: trip_payment_details (verschlüsselt).';
-
--- ── 3. Einmalige Erinnerung an offene Schulden ──────────────────────────
--- Dedup je Törn statt je Person: keine Personendaten, die der Purge räumen
--- müsste.
-ALTER TABLE trips ADD COLUMN IF NOT EXISTS debt_reminded_at TIMESTAMPTZ;
