@@ -1,7 +1,7 @@
 -- 0069: Zahlungsdaten sind nur für die Service-Role lesbar, nie Klartext, und
 -- verschwinden mit Konto, Mitgliedschaft und Törn; deleted_pool kennt drei Töpfe.
 BEGIN;
-SELECT plan(11);
+SELECT plan(12);
 
 INSERT INTO persons(id, display_name)
   SELECT ('69690000-0000-4000-8000-00000000000' || n)::uuid, 'P' || n FROM generate_series(1, 3) n;
@@ -34,7 +34,7 @@ SELECT is(admin_delete_person_data('69690000-0000-4000-8000-000000000001'), 'ok'
 SELECT is(pg_temp.left_for(1), 0::bigint, 'Kontolöschung nimmt sie mit, auch wenn die Mitgliedschaft bleibt');
 DELETE FROM trip_members WHERE person_id = '69690000-0000-4000-8000-000000000003' AND trip_id = '69690000-0000-4000-8000-000000000010';
 SELECT is(pg_temp.left_for(3), 1::bigint, 'Verlassen eines Törns löscht nur dessen Daten');
-SELECT purge_trip_data('69690000-0000-4000-8000-000000000011', TRUE);
+SELECT is(purge_trip_data('69690000-0000-4000-8000-000000000011', TRUE), 'ok', 'Törn gelöscht');
 SELECT is(pg_temp.left_for(3), 0::bigint, 'Törn-Löschung nimmt sie mit');
 
 SELECT throws_ok(
