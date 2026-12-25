@@ -23,8 +23,10 @@ export interface Due {
   label: string;
   from: string;
   to: string;
-  /** Beim Plan die nächste offene Rate, sonst der offene Rest. 0 = alles schon gemeldet. */
+  /** Beim Plan die nächste offene Rate, sonst der offene Rest; ohne schon Gemeldetes. */
   amount: number;
+  /** Alles gemeldet, aber noch nicht bestätigt: Daten bleiben sichtbar („erst melden, dann überweisen"). */
+  reported: boolean;
   /** Alles, was für diese Quelle noch nicht bestätigt bezahlt ist. */
   total: number;
 }
@@ -74,7 +76,9 @@ export async function prepaymentDues(supabase: Admin, tripId: string): Promise<P
       const byDate = [...rates].sort((a, b) => a.due_date.localeCompare(b.due_date));
       // Schon Gemeldetes nicht noch einmal anfordern.
       const next = byDate.find((r) => net.get(r.id)!.unreported > 0.005);
-      dues.push({ source: "plan", label: next?.label ?? "", from: String(s.person_id), to: advancer, amount: next ? net.get(next.id)!.unreported : 0, total });
+      const label = (next ?? byDate.find((r) => net.get(r.id)!.open > 0.005))!.label;
+      const amount = next ? net.get(next.id)!.unreported : total;
+      dues.push({ source: "plan", label, from: String(s.person_id), to: advancer, amount, reported: !next, total });
     }
   }
   for (const item of items) {
@@ -85,8 +89,10 @@ export async function prepaymentDues(supabase: Admin, tripId: string): Promise<P
         rows.filter((p) => p.item_id === item.id && p.person_id === s.person_id).reduce((a, p) => a + Number(p[col]), 0);
       const total = cents(Number(s.amount) - sum(itemPaid, "paid_amount"));
       if (total <= 0.005) continue;
-      const amount = Math.max(0, cents(total - sum(itemPending, "amount")));
-      dues.push({ source: String(item.id), label: String(item.label), from: String(s.person_id), to: payee, amount, total });
+      const rest = cents(total - sum(itemPending, "amount"));
+      const reported = rest <= 0.005;
+      const amount = reported ? total : rest;
+      dues.push({ source: String(item.id), label: String(item.label), from: String(s.person_id), to: payee, amount, reported, total });
     }
   }
   return { dues, endDate: String(tripRes.data.end_date), settled: !!tripRes.data.settlement_announced_at };
@@ -124,7 +130,7 @@ export async function prepaymentInfoFor(
   args: { tripId: string; viewerId: string; source: DueSource },
 ): Promise<{ details: PaymentDetails; due: Due } | null> {
   const due = (await prepaymentDues(supabase, args.tripId))?.dues.find(
-    (d) => d.from === args.viewerId && d.source === args.source && d.amount > 0,
+    (d) => d.from === args.viewerId && d.source === args.source,
   );
   if (!due) return null;
   const row = await readRow(supabase, args.tripId, due.to);
@@ -165,8 +171,8 @@ export async function prepaymentPageState(
     const released = new Map((data ?? []).map((r) => [r.person_id as string, r.payer_ids as string[]]));
     return {
       myPayments: all.dues
-        .filter((d) => d.from === me && d.amount > 0 && released.get(d.to)?.includes(me))
-        .map((d) => ({ source: d.source, label: d.label, to: d.to })),
+        .filter((d) => d.from === me && released.get(d.to)?.includes(me))
+        .map((d) => ({ source: d.source, label: d.reported ? `${d.label} (schon gemeldet)` : d.label, to: d.to })),
       payers: owedTo(all.dues, me),
       releasedTo: released.get(me) ?? null,
     };

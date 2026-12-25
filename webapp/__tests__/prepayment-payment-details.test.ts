@@ -121,8 +121,10 @@ describe("wer sieht die Daten?", () => {
     setup(pending(200));
     as(CLARA);
     expect(await loadPrepaymentInfo(TRIP, "plan")).toMatchObject({ ok: true, data: { amount: "300,00" } });
-    setup(pending(500));
-    expect((await loadPrepaymentInfo(TRIP, "plan")).ok).toBe(false);
+    // Alles gemeldet, aber noch nicht überwiesen: weiter sichtbar und als gemeldet beschriftet.
+    const f = setup(pending(500));
+    expect(await loadPrepaymentInfo(TRIP, "plan")).toMatchObject({ ok: true, data: { amount: "500,00", reference: "Ostsee 1. Anzahlung, Clara" } });
+    expect((await prepaymentPageState(f.client as never, TRIP, CLARA, NOW))?.myPayments[0].label).toBe("1. Anzahlung (schon gemeldet)");
   });
   it("ein Anteil am Flug öffnet nur Bens Daten, nicht Annas", async () => {
     setup({ prepayment_obligations: [] });
