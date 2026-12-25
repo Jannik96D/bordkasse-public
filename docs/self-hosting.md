@@ -505,6 +505,18 @@ Nicht abhaken, ohne es wirklich ausprobiert zu haben:
 
 ## 9. Backup
 
+> **Heute (k3s, seit 18.12.2026):**
+>
+> | | |
+> |---|---|
+> | Täglich 00:15 UTC | `pg_dumpall` der ganzen Instanz (inkl. `auth`), AES-256-verschlüsselt nach Backblaze B2 |
+> | Vor jeder Migration | zusätzlicher Dump im Cluster, die letzten 3 bleiben |
+> | Laufend | Longhorn hält die Volumes 3-fach (Schutz vor Hardware-Ausfall, nicht vor Löschen) |
+> | Wiederherstellen | nur Nico |
+>
+> Details: `docs/betrieb.md` im Infra-Repo. Der Rest dieses Abschnitts
+> beschreibt das frühere Backup unter Coolify; `backup.sh` läuft nicht mehr.
+
 [`supabase/self-host/backup.sh`](../webapp/supabase/self-host/backup.sh)
 läuft **innerhalb des `db`-Containers**. `docker-compose.yml` mountet es
 nach `/usr/local/bin/bordkasse-backup` und legt das Named Volume
@@ -548,7 +560,7 @@ Archivs, verweigert offensichtlich abgebrochene Dumps und räumt Dateien
 älter als 30 Tage auf (erst nach erfolgreicher Prüfung — ein
 fehlgeschlagener Lauf löscht nie die letzten guten Backups).
 
-### Auslagern (eingerichtet, Stand 2026-08-05)
+### Auslagern (historisch, Stand 2026-08-05)
 
 Der **Server-Betreiber** zieht das Named Volume `db-backups` mit seinem
 eigenen Backup-Werkzeug **vom Server weg**, verschlüsselt und
