@@ -66,7 +66,8 @@ export default function DatenschutzPage() {
               <strong>E-Mail-Benachrichtigungen</strong>: Zur Erfüllung der Kernfunktion
               (faire Abrechnung) verschickt die App E-Mails an die betroffenen
               Crewmitglieder, etwa die Abrechnung am Törnende, Zahlungs- und
-              Anzahlungserinnerungen sowie Bestätigungen, wenn jemand eine Zahlung
+              Anzahlungserinnerungen, der letzte Stand an den Skipper vor der automatischen
+              Löschung (siehe §&nbsp;5) sowie Bestätigungen, wenn jemand eine Zahlung
               als erledigt markiert. Diese Mails enthalten dabei auch Daten anderer
               Crewmitglieder dieses Törns: Anzeigenamen, Salden und die Beträge der
               jeweiligen Zahlungspartner (z.&nbsp;B. „Du zahlst Anna 20&nbsp;€“). Es
@@ -173,8 +174,22 @@ export default function DatenschutzPage() {
           </p>
           <p className="mt-2">
             <strong>Törnbezogene Daten werden 30 Tage nach Törnende automatisch gelöscht,</strong>{" "}
-            sobald zusätzlich der Skipper die Abrechnung verschickt und alle Zahlungen in der
-            App als erledigt markiert sind. Konkret betrifft das:
+            wenn die Abrechnung verschickt ist und alle Zahlungen in der App als erledigt markiert
+            sind.
+          </p>
+          <p className="mt-2">
+            <strong>Fehlt davon noch etwas, werden sie 3 Monate nach Törnende automatisch
+            gelöscht,</strong>{" "}
+            auch wenn noch Zahlungen offen sind. Wurde die Abrechnung erst nach dem Törn verschickt,
+            zählen die 3 Monate ab dem Versand. Bis dahin bleiben die Daten erhalten, damit offene
+            Zahlungen nachvollziehbar sind. Mindestens 14 Tage vor dieser Löschung schickt die App
+            den Skippern bzw. der Reiseleitung eine E-Mail mit dem letzten Stand: Anzeigenamen,
+            Salden sowie geleistete, gemeldete und offene Zahlungen. Ist von ihnen niemand per
+            E-Mail erreichbar, geht sie an die Admins der App. Erst wenn diese E-Mail verschickt ist, wird gelöscht. Klappt
+            der Versand nicht, verschiebt sich die Löschung entsprechend.
+          </p>
+          <p className="mt-2">
+            Gelöscht werden in beiden Fällen:
           </p>
           <ul className="ml-5 mt-2 list-disc">
             <li>Crewliste (wer war wann an Bord, Alkohol-Flag, Notizen)</li>
@@ -196,13 +211,8 @@ export default function DatenschutzPage() {
             erkennbar ist, wer bezahlt hat oder beteiligt war.
           </p>
           <p className="mt-2">
-            Solange noch offene Schulden in der App stehen, bleiben die Daten bewusst
-            erhalten, sonst gingen die laufenden Zahlungen verloren.
-          </p>
-          <p className="mt-2">
             Skipper und Admins können die Löschung über die Törneinstellungen auch
-            <em> früher</em> anstoßen, sobald alle Zahlungen erledigt sind. Die 30-Tage-Frist
-            ist eine Obergrenze, kein Mindestwert.
+            <em> früher</em> anstoßen, sobald alle Zahlungen erledigt sind.
           </p>
           <p className="mt-2">
             <strong>Was bleibt:</strong> zwei separate Bestandteile, die zusammen
@@ -223,7 +233,7 @@ export default function DatenschutzPage() {
               angelegt (nicht für eingeladene Ghost-Personen). Zweck: damit dir
               in deiner persönlichen Gesamtstatistik unter <em>/stats</em> auch
               deine alten, anonymisierten Törnaggregate weiterhin angezeigt werden
-              können. Ohne diesen Marker wärst du nach 30 Tagen für die App nicht
+              können. Ohne diesen Marker wärst du nach der Löschung für die App nicht
               mehr als ehemaliges Crewmitglied erkennbar und sähest deine eigenen
               früheren Törns in der Übersicht nicht mehr.
             </li>
@@ -236,7 +246,7 @@ export default function DatenschutzPage() {
             ehemalige Crewmitglieder können sie weiterhin sehen, du selbst nicht mehr.
           </p>
           <p className="mt-2">
-            Auf Wunsch löschen wir deine Daten auch vor Ablauf der 30 Tage unverzüglich
+            Auf Wunsch löschen wir deine Daten auch vor Ablauf dieser Fristen unverzüglich
             (siehe „Deine Rechte“). Serverlogs werden nach maximal 30 Tagen gelöscht.
           </p>
         </div>

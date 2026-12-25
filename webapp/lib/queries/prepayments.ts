@@ -163,8 +163,12 @@ export interface PrepaymentPoolBalance {
   balance: number;
 }
 
-export async function getPrepaymentPoolBalances(tripId: string): Promise<PrepaymentPoolBalance[]> {
-  const supabase = await readClient();
+export async function getPrepaymentPoolBalances(
+  tripId: string,
+  /** Nur für Läufe ohne Session (Cron), sonst gilt die RLS der angemeldeten Person. */
+  client?: Awaited<ReturnType<typeof readClient>>,
+): Promise<PrepaymentPoolBalance[]> {
+  const supabase = client ?? (await readClient());
   const [{ data: oblRows, error: oblErr }, { data: txRows, error: txErr }] = await Promise.all([
     supabase
       .from("prepayment_obligations")

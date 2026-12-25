@@ -19,7 +19,7 @@ Die Anwendung liegt in `webapp/` (die frühere Google-Sheets-/Apps-Script-Lösun
 - **PWA & Offline:** App lässt sich zum Home-Bildschirm hinzufügen; Buchungen offline erfassen/bearbeiten, automatische Sync bei Reconnect. Bereits online besuchte Seiten bleiben offline ansehbar; kontrollierter Update-Flow (neue Version erst nach Tippen im „Aktualisieren"-Banner, kein erzwungener Reload).
 - **Push-Benachrichtigungen:** opt-in pro Gerät (Web-Push), **zusätzlich** zur E-Mail — für Abrechnung, Schulden-Häkchen und Anzahlungs-Reminder. (Derzeit inaktiv: die VAPID-Keys sind nach dem Hosting-Umzug noch nicht nachgetragen, die Funktion zeigt sich deshalb als „nicht unterstützt" — alle Mails laufen unverändert.)
 - **Sicherheit:** RLS auf allen Tabellen, Service-Role-Bypass nur in Server Actions, Security-Header (HSTS/CSP/X-Frame), `noindex`-Meta + `robots.txt` blocken Crawler, Audit-Log für Schreib-Operationen, Soft-Delete für Buchungen.
-- **DSGVO:** Personenbezogene Daten werden 30 Tage nach Törn-Ende automatisch gepurged (ein täglicher Cron-Task ruft `purge_expired_trip_data()`). Anonymisiertes Statistik-Aggregat bleibt für die Auswertung erhalten. Self-Service-Kontolöschung unter `/profile`.
+- **DSGVO:** Personenbezogene Daten werden 30 Tage nach Törn-Ende automatisch gepurged, sobald abgerechnet und alles abgehakt ist, sonst nach 3 Monaten mit Mail an den Skipper vorab (ein täglicher Cron-Task ruft `purge_expired_trip_data()`). Anonymisiertes Statistik-Aggregat bleibt für die Auswertung erhalten. Self-Service-Kontolöschung unter `/profile`.
 
 ## Schnellstart
 

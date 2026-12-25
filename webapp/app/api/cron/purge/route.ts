@@ -3,16 +3,18 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyCronAuth } from "@/lib/auth/cron-auth";
 import { cleanupOrphanAuthUsers } from "@/lib/auth/orphan-accounts";
 import { cleanupPaymentDetails } from "@/lib/payments/retention";
+import { sendRetentionWarnings } from "@/lib/retention-warnings";
 
 /**
  * Cron-Endpoint für die DSGVO-Datenlöschung.
  *
  * Wird täglich um 01:00 vom Coolify Scheduled Task `purge-node` aufgerufen
  * (Kommando + Fallstricke: docs/self-hosting.md, „Die beiden Crons") und ruft
- * die Postgres-Function purge_expired_trip_data() — sie löscht alle
- * personenbezogenen Daten von Törns, deren Ende mehr als 30 Tage zurück
- * liegt, und schreibt vorher ein anonymisiertes Statistik-Aggregat in
- * trip_statistics.
+ * die Postgres-Function purge_expired_trip_data(). Sie löscht die
+ * personenbezogenen Daten abgeschlossener Törns 30 Tage nach Törnende, nicht
+ * abgeschlossene am angekündigten Löschtag (Migration 0070), und schreibt vorher
+ * ein anonymisiertes Statistik-Aggregat in trip_statistics. Danach gehen die
+ * Vorwarnungen für die nächsten Törns raus.
  *
  * Sicherheit: der Cron-Task sendet im Header
  *     Authorization: Bearer <CRON_SECRET>
@@ -76,6 +78,9 @@ export async function GET(request: NextRequest) {
   // Zahlungsdaten löschen, die keine Abrechnung mehr braucht (0069). Wirft nie.
   const payment = await cleanupPaymentDetails(supabase);
 
+  // Letzten Stand an die Leitung schicken, bevor ein liegengebliebener Törn gelöscht wird. Wirft nie.
+  const warnings = await sendRetentionWarnings(supabase);
+
   return NextResponse.json({
     ok: true,
     purged_trips: purged,
@@ -84,6 +89,8 @@ export async function GET(request: NextRequest) {
     orphan_accounts_failed: orphanFailed,
     payment_details_deleted: payment.deleted,
     payment_details_failed: payment.failed,
+    retention_warned: warnings.warned,
+    retention_warnings_failed: warnings.failed,
     ranAt: new Date().toISOString(),
   });
 }

@@ -563,12 +563,15 @@ const features: Feature[] = [
   {
     id: "dsgvo",
     title: "Automatische Datenlöschung",
-    lead: "30 Tage nach Törnende werden alle personenbezogenen Daten automatisch entfernt.",
+    lead: "Personenbezogene Daten werden nach dem Törn automatisch entfernt.",
     body: (
       <>
         <p>
-          Crewliste, Buchungen mit Personenbezug, Gutschriften, die
-          Änderungshistorie: Alles wird automatisch gelöscht. Was bleibt,
+          Sind alle Zahlungen abgehakt, löscht die App 30 Tage nach Törnende
+          Crewliste, Buchungen mit Personenbezug, Gutschriften und
+          Änderungshistorie. Bleibt etwas offen, löscht sie spätestens rund
+          3 Monate nach dem Törn oder der Abrechnung. Der Skipper bekommt
+          vorher eine Mail mit dem letzten Stand. Was bleibt,
           ist eine anonymisierte Statistik ohne Personenbezug. Die Details
           stehen in der{" "}
           <Link href="/datenschutz" className="underline">
@@ -579,7 +582,7 @@ const features: Feature[] = [
       </>
     ),
     screenshot: "/about/14-dsgvo.webp",
-    alt: "Datenschutzabschnitt zur 30-Tage-Löschung nach Törnende",
+    alt: "Datenschutzabschnitt zur automatischen Löschung nach Törnende",
   },
 ];
 
@@ -633,7 +636,7 @@ const PHASES: Phase[] = [
     id: "nach-dem-toern",
     Icon: History,
     title: "Nach dem Törn",
-    lead: "Rückblick auf die Ausgaben. Personenbezogene Daten verschwinden 30 Tage nach Törnende automatisch.",
+    lead: "Rückblick auf die Ausgaben. Personenbezogene Daten verschwinden nach dem Törn automatisch.",
     featureIds: ["statistik", "dsgvo"],
   },
 ];
