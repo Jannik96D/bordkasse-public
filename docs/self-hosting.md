@@ -1,4 +1,11 @@
-# Self-Hosting: Bordkasse auf eigenem Server (Coolify)
+# Self-Hosting: Bordkasse auf eigenem Server (Coolify, historisch)
+
+> ⚠️ **Dieses Runbook gilt seit dem 18.12.2026 nicht mehr.** Die Bordkasse läuft
+> im k3s-Cluster `hetzner-prod`. Deploy, Migrationen, Secrets, Backup und
+> Restore stehen in [`NicoWde/infra-bordkasse`](https://github.com/NicoWde/infra-bordkasse),
+> `docs/betrieb.md`. Die Schritte hier (Coolify-Redeploy, Scheduled Tasks,
+> `supabase db push`) nicht mehr ausführen. Das Dokument bleibt als
+> Hintergrund zu Schema, Kong-Regeln und früheren Fallen stehen.
 
 Runbook für den Umzug von Supabase Cloud + Vercel auf einen selbst
 gehosteten Stack.
@@ -498,6 +505,18 @@ Nicht abhaken, ohne es wirklich ausprobiert zu haben:
 
 ## 9. Backup
 
+> **Heute (k3s, seit 18.12.2026):**
+>
+> | | |
+> |---|---|
+> | Täglich 00:15 UTC | `pg_dumpall` der ganzen Instanz (inkl. `auth`), AES-256-verschlüsselt nach Backblaze B2 |
+> | Vor jeder Migration | zusätzlicher Dump im Cluster, die letzten 3 bleiben |
+> | Laufend | Longhorn hält die Volumes 3-fach (Schutz vor Hardware-Ausfall, nicht vor Löschen) |
+> | Wiederherstellen | nur Nico |
+>
+> Details: `docs/betrieb.md` im Infra-Repo. Der Rest dieses Abschnitts
+> beschreibt das frühere Backup unter Coolify; `backup.sh` läuft nicht mehr.
+
 [`supabase/self-host/backup.sh`](../webapp/supabase/self-host/backup.sh)
 läuft **innerhalb des `db`-Containers**. `docker-compose.yml` mountet es
 nach `/usr/local/bin/bordkasse-backup` und legt das Named Volume
@@ -541,7 +560,7 @@ Archivs, verweigert offensichtlich abgebrochene Dumps und räumt Dateien
 älter als 30 Tage auf (erst nach erfolgreicher Prüfung — ein
 fehlgeschlagener Lauf löscht nie die letzten guten Backups).
 
-### Auslagern (eingerichtet, Stand 2026-08-05)
+### Auslagern (historisch, Stand 2026-08-05)
 
 Der **Server-Betreiber** zieht das Named Volume `db-backups` mit seinem
 eigenen Backup-Werkzeug **vom Server weg**, verschlüsselt und
@@ -706,10 +725,12 @@ der Variablen aus einem Docker-`ARG` ohne Default stammen könnte.
 ### Schlüssel für Zahlungsdaten (`PAYMENT_DETAILS_KEY`)
 
 Wero-Kontakt, IBAN und PayPal liegen verschlüsselt in `trip_payment_details`.
-Der Schlüssel darf nur in der App-Ressource stehen, nur zur Laufzeit
-(„Available at Buildtime" aus), nicht im Supabase-Stack und nicht in Backups:
-sonst wäre ein gestohlenes Backup wieder lesbar. Erzeugen mit
-`openssl rand -base64 32`. Ohne den Schlüssel blendet die App Eingabe und Anzeige aus.
+Gilt für den heutigen Betrieb (k3s): Der Schlüssel liegt in OpenBao unter
+`kv/bordkasse/app` und ist schon angelegt. Das ExternalSecret `app-secrets` im
+Infra-Repo reicht ihn beim Start an die App weiter. Er gehört nicht ins Image,
+nicht nach `kv/bordkasse/backend` und nicht ins Datenbank-Backup: sonst wäre ein
+gestohlenes Backup wieder lesbar. Ohne den Schlüssel blendet die App Eingabe und
+Anzeige aus. Ändern kann ihn nur Nico (Issue im Infra-Repo, ohne Wert).
 Nach einem Wechsel sind gespeicherte Angaben unlesbar und werden neu eingegeben.
 
 ### Die beiden Crons
@@ -921,24 +942,25 @@ die Korrektur vorab an denselben Produktionsdaten bewiesen.
 
 ### Migration 0068 (Überschüsse, abgehakte Zahlungen)
 
+Gilt für den heutigen Betrieb (k3s, siehe Hinweis am Anfang dieses Dokuments).
+
 Alte App und neues Schema vertragen sich hier nicht: 0068 entfernt die
 Constraint `settled_debts_unique`, auf die das `upsert` der alten App zielt.
 Solange die alte App läuft, scheitert jedes Bezahlt-Häkchen, und „Crew
 entfernen" kann abgehakte Zahlungen löschen. Umgekehrt braucht die neue App
-`v_surplus`, `v_pool_credits`, `settle_debt` und `in_prepayment`; ohne sie
-brechen Schulden-, Bilanz- und Buchungsseite ab. Deshalb beides direkt
-hintereinander, in dieser Reihenfolge:
+`v_surplus`, `v_pool_credits`, `settle_debt` und `in_prepayment`. Der Runner im
+Infra-Repo spielt die Migration ein und startet die neue App erst danach; die
+alte läuft dabei noch rund eine Minute weiter. In dieser Minute nichts abhaken
+und keine Crew entfernen.
 
-1. **Mergen** und warten, bis der Image-Build auf GitHub fertig ist. Coolify
-   deployt nicht von selbst, die alte App läuft unverändert weiter.
-2. **Trockenlauf** (ändert nichts, sperrt kurz `trip_members` und
-   `settled_debts`). Als temporärer Task im `db`-Container. Das Rollback steht am
-   Ende von `ops/check-0068.sql`; bricht vorher etwas ab, verwirft Postgres die
-   offene Transaktion:
-
-   ```
-   U=https://raw.githubusercontent.com/Jannik96D/bordkasse-public/main/webapp/supabase;(echo 'begin;';wget -qO- $U/migrations/0068_pool_surplus_in_bordkasse.sql;wget -qO- $U/ops/check-0068.sql)|psql -U postgres -v ON_ERROR_STOP=1
-   ```
+1. **Mergen** und warten, bis der Image-Build auf GitHub fertig ist. Das allein
+   ändert in Produktion nichts.
+2. **Trockenlauf vor dem Merge im Infra-Repo** (ändert nichts, sperrt kurz
+   `trip_members` und `settled_debts`), per Issue bei Nico: in einer
+   Transaktion (`begin;`) zuerst
+   `migrations/0068_pool_surplus_in_bordkasse.sql`, dann `ops/check-0068.sql`
+   ausführen, mit `ON_ERROR_STOP=1`. Das Rollback steht am Ende von
+   `check-0068.sql`.
 
    Jede Zeile `mehrbetrag` heißt: `advancer_id` schuldet `person_id` nach der
    Migration diesen Betrag. Das ist richtig, solange er noch nicht
@@ -948,9 +970,12 @@ hintereinander, in dieser Reihenfolge:
    Archiv). Nicht einfach auf der Schuldenseite abhaken: dort ist der Betrag mit
    den übrigen Schulden verrechnet, ein Häkchen würde etwas anderes begleichen.
    Bis das erledigt ist, überspringt die automatische Löschung den Törn.
-3. **Migration 0068 einspielen** (oben), Version nachtragen,
-   `NOTIFY pgrst, 'reload schema';`.
-4. **Sofort danach die App in Coolify neu deployen.**
+3. **Deployen:** im Infra-Repo **Actions → app-update**, den entstandenen PR
+   (neues Image und Migration 0068) mit grünem `validate` mergen. Das geht
+   sofort live.
+
+Ein Revert der App im Infra-Repo nimmt die Migration nicht zurück, und die alte
+App kann mit dem neuen Schema nicht abhaken. Fehler deshalb nach vorne beheben.
 
 ### Konto-Anker (Sicherheitsrunde 2026-11, Slice 1)
 
