@@ -154,14 +154,14 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
     expect(sendMails).not.toHaveBeenCalled();
   });
 
-  it("zählt unter debt-mail:<Akteur>:<Törn> mit 10 pro Stunde", async () => {
+  it("zählt unter debt-mail:<Akteur>:<Törn> mit 30 pro Stunde", async () => {
     const fake = setup(true);
     await toggleDebtSettled(input);
     const call = fake.rpcCalls.find((c) => c.name === "bump_login_rate_limit");
-    expect(call?.args).toEqual({ p_key: `debt-mail:${DEBTOR}:${TRIP}`, p_max: 10, p_window_seconds: 3600 });
+    expect(call?.args).toEqual({ p_key: `debt-mail:${DEBTOR}:${TRIP}`, p_max: 30, p_window_seconds: 3600 });
   });
 
-  it("der 11. echte Wechsel (bezahlt → offen → bezahlt im Kreis) mailt nicht mehr", async () => {
+  it("der 31. echte Wechsel (bezahlt → offen → bezahlt im Kreis) mailt nicht mehr", async () => {
     const fake = createFakeSupabase({
       trips: [{ id: TRIP, name: "T", start_date: "2026-06-01", end_date: "2026-06-10", skipper_id: CREDITOR, trip_type: "sailing", settlement_announced_at: "2026-06-11T10:00:00Z" }],
       prepayment_plan: [],
@@ -177,12 +177,12 @@ describe("toggleDebtSettled — Häkchen-Spam (Limit auf Benachrichtigungen)", (
     vi.mocked(requireMember).mockResolvedValue({ ok: true, personId: DEBTOR } as never);
     vi.mocked(requireSkipperOrAdmin).mockResolvedValue({ ok: false, message: "nein" } as never);
     vi.mocked(isAdmin).mockResolvedValue(false);
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 32; i++) {
       await toggleDebtSettled(input);
       await toggleDebtSettled({ ...input, settled: false, settlementId: settlementId(fake) });
     }
     const sent = vi.mocked(sendMails).mock.calls.length;
-    expect(sent).toBe(10);
+    expect(sent).toBe(30);
   });
 });
 
