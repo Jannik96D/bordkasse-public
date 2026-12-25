@@ -509,7 +509,7 @@ Nicht abhaken, ohne es wirklich ausprobiert zu haben:
 >
 > | | |
 > |---|---|
-> | Täglich 00:15 UTC | `pg_dumpall` der ganzen Instanz (inkl. `auth`), AES-256-verschlüsselt nach Backblaze B2 |
+> | Täglich 00:15 UTC | `pg_dumpall` der ganzen Instanz (inkl. `auth`), AES-256-verschlüsselt nach Backblaze B2 (Region EU) |
 > | Vor jeder Migration | zusätzlicher Dump im Cluster, die letzten 3 bleiben |
 > | Laufend | Longhorn hält die Volumes 3-fach (Schutz vor Hardware-Ausfall, nicht vor Löschen) |
 > | Wiederherstellen | nur Nico |
