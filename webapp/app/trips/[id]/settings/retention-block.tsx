@@ -33,13 +33,13 @@ export function RetentionBlock({ tripId, canForce }: { tripId: string; canForce:
       force
         ? {
             title: "Daten sofort löschen?",
-            body: `Buchungen, ${vocab.crew} und Schulden ${vocab.trip === "Reise" ? "dieser Reise" : "dieses Törns"} werden anonymisiert, nur die aggregierte Statistik bleibt. Das lässt sich nicht rückgängig machen.`,
+            body: `Buchungen, ${vocab.crew} und Schulden ${vocab.trip === "Reise" ? "dieser Reise" : "dieses Törns"} werden anonymisiert, nur die aggregierte Statistik bleibt. Sie kann danach nur noch ein Admin entfernen. Das lässt sich nicht rückgängig machen.`,
             confirmLabel: "Trotzdem löschen",
             danger: true,
           }
         : {
             title: "Personenbezogene Daten löschen?",
-            body: `Voraussetzung: alle Schulden bezahlt und 30 Tage seit ${vocab.tripEnd}. Aggregierte Statistik bleibt anonymisiert erhalten.`,
+            body: `Voraussetzung: alle Schulden bezahlt und 30 Tage seit ${vocab.tripEnd}. Aggregierte Statistik bleibt anonymisiert erhalten und kann danach nur noch von einem Admin entfernt werden.`,
             confirmLabel: "Löschen",
             danger: true,
           },

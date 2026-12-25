@@ -9,11 +9,12 @@ import { logAudit } from "@/lib/db/audit";
 import { markBalancesMayHaveChanged } from "@/lib/db/settlement-marker";
 import { assertTripNotArchived } from "@/lib/auth/trip-state";
 import { defaultCategoriesFor } from "@/lib/categories/defaults";
-import { displayNameFromEmail } from "@/lib/utils";
+import { displayNameFromEmail, todayIso } from "@/lib/utils";
+import { matchesTripName } from "@/lib/trip-name";
 import { isSupportedCurrency } from "@/lib/rates/currencies";
 import { dbErr } from "@/lib/errors";
 import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
-import { getItemPotBalances } from "@/lib/queries/prepayment-items";
+import { getItemPotBalances, getItems } from "@/lib/queries/prepayment-items";
 import { getSurpluses } from "@/lib/queries/surplus";
 
 const TripSchema = z
@@ -389,6 +390,53 @@ export async function updateTripCurrencies(
   return { ok: true };
 }
 
+const OPEN_PAYMENTS_MSG = {
+  pool: "Die Anzahlung ist noch nicht ausgeglichen. Bitte alle Beiträge der Crew erfassen und die Selbstverrechnung der vorstreckenden Person eintragen.",
+  items:
+    "Bei den weiteren Zahlungen sind noch Beträge offen. Bitte die Zahlungen der Crew und die Überweisung an den Anbieter erfassen, bis alles ausgeglichen ist.",
+} as const;
+
+/**
+ * Steht in Anzahlung oder weiteren Zahlungen noch Geld aus? `purge_trip_data`
+ * prüft nur die Bordkasse-Schulden, deshalb hier für jedes sofortige Löschen.
+ *
+ * „Offen" = irgendeine Person mit Saldo ≠ 0 (>0,5 ct) im Pool bzw. in den
+ * weiteren Zahlungen: Soll nicht gedeckt ODER Überzahlung nicht zurückgegeben.
+ * Lesefehler → "error", der Aufrufer darf dann nicht löschen (fail-closed).
+ */
+async function findOpenTripPayments(tripId: string): Promise<"pool" | "items" | "error" | null> {
+  try {
+    const [pool, items, surpluses, itemViews] = await Promise.all([
+      getPrepaymentPoolBalances(tripId),
+      getItemPotBalances(tripId),
+      getSurpluses(tripId),
+      getItems(tripId),
+    ]);
+    // Ein in die Bordkasse übernommener Überschuss (v_surplus) ist nicht offen:
+    // ihn deckt die Schuldenprüfung in purge_trip_data ab.
+    for (const s of surpluses) {
+      if (s.item_id === null) continue;
+      items.set(s.person_id, (items.get(s.person_id) ?? 0) - s.amount);
+      items.set(s.advancer_id, (items.get(s.advancer_id) ?? 0) + s.amount);
+    }
+    const planSurplus = (id: string) =>
+      surpluses.filter((s) => s.item_id === null && s.person_id === id).reduce((sum, s) => sum + s.amount, 0);
+    if (pool.some((b) => Math.abs(b.balance - planSurplus(b.person_id)) > 0.005)) return "pool";
+    if ([...items.values()].some((v) => Math.abs(v) > 0.005)) return "items";
+    // Die Salden oben kennen nur Buchungen. Ein Anteil, zu dem es noch keine
+    // bestätigte Zahlung gibt, taucht dort nicht auf. Der eigene Anteil der
+    // vorstreckenden Person ist keine Schuld gegenüber anderen.
+    const unpaid = itemViews.some((it) =>
+      it.cells.some((c) => c.person_id !== it.payee_person_id && (c.soll - c.paid > 0.005 || c.pending > 0.005)),
+    );
+    if (unpaid) return "items";
+    return null;
+  } catch (e) {
+    console.error("[bordkasse:purge]", e instanceof Error ? e.message : "unbekannt");
+    return "error";
+  }
+}
+
 /**
  * Manueller DSGVO-Purge eines einzelnen Trips — für Skipper/Admin, wenn
  * der automatische Cron mal nicht greift oder vor Ablauf der 30-Tage-Frist
@@ -425,38 +473,12 @@ export async function purgeTripNow(tripId: string, force: boolean): Promise<Purg
   }
 
   if (isForce) {
-    // Fail-closed: kann der Stand nicht gelesen werden, wird nicht gelöscht.
-    // „Offen" = irgendeine Person mit Saldo ≠ 0 (>0,5 ct) im Pool bzw. in den
-    // weiteren Zahlungen: Soll nicht gedeckt ODER Überzahlung nicht
-    // zurückgegeben — in beiden Fällen ist Geld noch nicht abgerechnet.
-    let poolOpen: boolean;
-    let itemsOpen: boolean;
-    try {
-      const [pool, items, surpluses] = await Promise.all([
-        getPrepaymentPoolBalances(tripId),
-        getItemPotBalances(tripId),
-        getSurpluses(tripId),
-      ]);
-      // Ein in die Bordkasse übernommener Überschuss (v_surplus) ist nicht offen:
-      // ihn deckt die Schuldenprüfung in purge_trip_data ab.
-      for (const s of surpluses) {
-        if (s.item_id === null) continue;
-        items.set(s.person_id, (items.get(s.person_id) ?? 0) - s.amount);
-        items.set(s.advancer_id, (items.get(s.advancer_id) ?? 0) + s.amount);
-      }
-      const planSurplus = (id: string) =>
-        surpluses.filter((s) => s.item_id === null && s.person_id === id).reduce((sum, s) => sum + s.amount, 0);
-      poolOpen = pool.some((b) => Math.abs(b.balance - planSurplus(b.person_id)) > 0.005);
-      itemsOpen = [...items.values()].some((v) => Math.abs(v) > 0.005);
-    } catch (e) {
-      console.error("[bordkasse:purge]", e instanceof Error ? e.message : "unbekannt");
+    const open = await findOpenTripPayments(tripId);
+    if (open === "error") {
       return { ok: false, message: "Der Zahlungsstand konnte nicht geprüft werden. Bitte erneut versuchen." };
     }
-    if (poolOpen) {
-      return { ok: false, message: "Die Anzahlung ist noch nicht ausgeglichen. Bitte alle Beiträge der Crew erfassen und die Selbstverrechnung der vorstreckenden Person eintragen. Alternativ nach der Abrechnung und 30 Tagen normal löschen." };
-    }
-    if (itemsOpen) {
-      return { ok: false, message: "Bei den weiteren Zahlungen sind noch Beträge offen. Bitte die Zahlungen der Crew und die Überweisung an den Anbieter erfassen, bis alles ausgeglichen ist. Alternativ nach der Abrechnung und 30 Tagen normal löschen." };
+    if (open) {
+      return { ok: false, message: `${OPEN_PAYMENTS_MSG[open]} Alternativ nach der Abrechnung und 30 Tagen normal löschen.` };
     }
   }
 
@@ -549,18 +571,27 @@ export async function setCanCreateTrips(
  * Buchungen oder eine bereits verschickte Abrechnung. Jetzt:
  *   1. Nur der ORIGINAL-Skipper (`trips.skipper_id`) oder ein globaler Admin
  *      (`requireTripOwnerOrAdmin`) — ein Co-Skipper wird abgewiesen.
- *   2. Blockiert, solange noch nicht-gelöschte Buchungen existieren ODER die
- *      Abrechnung schon verschickt wurde — verweist stattdessen auf
- *      Archivieren bzw. den DSGVO-Purge.
+ *   2. Vor der Abrechnung nur, solange keine nicht-gelöschten Buchungen
+ *      existieren.
+ *   3. Abgerechnete, beendete Törns (z. B. Test-Törns, die nicht in der
+ *      Statistik stehen sollen) mitsamt Buchungen und Statistik, wenn der
+ *      Törnname als Bestätigung mitkommt und kein Geld mehr offen ist.
+ *      Dafür läuft zuerst `purge_trip_data` (prüft die Schulden in derselben
+ *      DB-Transaktion und räumt verwaiste Personen samt E-Mail auf, die ein
+ *      bloßes DELETE stehen ließe), danach fällt die Törn-Zeile und per
+ *      CASCADE auch die Statistik.
  */
-export async function deleteTrip(tripId: string): Promise<{ ok: boolean; message?: string }> {
+export async function deleteTrip(
+  tripId: string,
+  confirmName?: string,
+): Promise<{ ok: boolean; message?: string }> {
   const auth = await requireTripOwnerOrAdmin(tripId);
   if (!auth.ok) return { ok: false, message: auth.message };
   const supabase = createAdminClient();
 
   const { data: trip, error: tripErr } = await supabase
     .from("trips")
-    .select("settlement_announced_at")
+    .select("name, end_date, settlement_announced_at, retention_purged_at")
     .eq("id", tripId)
     .maybeSingle();
   if (tripErr || !trip) {
@@ -568,13 +599,22 @@ export async function deleteTrip(tripId: string): Promise<{ ok: boolean; message
     return { ok: false, message: "Törn nicht gefunden." };
   }
 
-  if (trip.settlement_announced_at) {
-    return {
-      ok: false,
-      message:
-        'Die Abrechnung für diesen Törn wurde bereits verschickt. Nutze stattdessen „Archivieren“ ' +
-        "oder warte auf die automatische DSGVO-Löschung 30 Tage nach Törnende.",
-    };
+  if (trip.settlement_announced_at || trip.retention_purged_at) {
+    const wiped = await wipeSettledTrip(supabase, tripId, trip, confirmName);
+    if (!wiped.ok) return wiped;
+    const { error } = await supabase.from("trips").delete().eq("id", tripId);
+    if (error) {
+      console.error("[bordkasse:db]", error.message);
+      revalidatePath("/");
+      revalidatePath(`/trips/${tripId}`, "layout");
+      return {
+        ok: false,
+        message:
+          "Die personenbezogenen Daten sind gelöscht, der Törn selbst steht aber noch in der Statistik. " +
+          "Ein Admin kann ihn in den Einstellungen des Törns endgültig löschen.",
+      };
+    }
+    return finishTripDelete(supabase, tripId, auth.personId);
   }
 
   const { count: txCount, error: txErr } = await supabase
@@ -590,8 +630,8 @@ export async function deleteTrip(tripId: string): Promise<{ ok: boolean; message
     return {
       ok: false,
       message:
-        'Dieser Törn hat noch Buchungen — nutze stattdessen „Archivieren“ oder warte auf die ' +
-        "automatische DSGVO-Löschung nach Törnende.",
+        "Dieser Törn hat noch Buchungen und ist nicht abgerechnet. Lösche zuerst die Buchungen oder " +
+        "verschicke nach Törnende die Abrechnung, danach kannst du den Törn löschen.",
     };
   }
 
@@ -627,6 +667,60 @@ export async function deleteTrip(tripId: string): Promise<{ ok: boolean; message
     return { ok: false, message: "Löschen fehlgeschlagen. Bitte erneut versuchen." };
   }
 
+  return finishTripDelete(supabase, tripId, auth.personId);
+}
+
+/** Prüft und leert einen abgerechneten Törn, bevor `deleteTrip` die Zeile löscht. */
+async function wipeSettledTrip(
+  supabase: ReturnType<typeof createAdminClient>,
+  tripId: string,
+  trip: { name: string; end_date: string; retention_purged_at: string | null },
+  confirmName: unknown,
+): Promise<{ ok: boolean; message?: string }> {
+  const purged = !!trip.retention_purged_at;
+  if (!purged && trip.end_date >= todayIso()) {
+    return {
+      ok: false,
+      message: "Die Abrechnung ist schon verschickt, der Törn läuft aber noch. Löschen geht ab dem Tag nach Törnende.",
+    };
+  }
+  if (!matchesTripName(confirmName, trip.name)) {
+    return {
+      ok: false,
+      message: "Der eingegebene Name passt nicht zum Törn. Bitte Seite neu laden und den Namen zur Bestätigung eingeben.",
+    };
+  }
+  if (purged) return { ok: true };
+
+  const open = await findOpenTripPayments(tripId);
+  if (open === "error") {
+    return { ok: false, message: "Der Zahlungsstand konnte nicht geprüft werden. Bitte erneut versuchen." };
+  }
+  if (open) return { ok: false, message: OPEN_PAYMENTS_MSG[open] };
+
+  const { data, error } = await supabase.rpc("purge_trip_data", { p_trip_id: tripId, p_force: true });
+  if (error) {
+    console.error("[bordkasse:db]", error.message);
+    return { ok: false, message: "Löschen fehlgeschlagen. Bitte erneut versuchen." };
+  }
+  const result = data as unknown as string;
+  // already_purged: der nächtliche Cron war zwischen Lesen und Aufruf schneller.
+  if (result === "ok" || result === "already_purged") return { ok: true };
+  if (result === "debts_open") {
+    return {
+      ok: false,
+      message: "Es gibt noch offene Schulden. Setze zuerst auf der Schulden-Seite alle Bezahlt-Häkchen, dann kannst du den Törn löschen.",
+    };
+  }
+  console.error("[bordkasse:db]", "purge_trip_data:", result);
+  return { ok: false, message: "Löschen fehlgeschlagen. Bitte erneut versuchen." };
+}
+
+async function finishTripDelete(
+  supabase: ReturnType<typeof createAdminClient>,
+  tripId: string,
+  actorPersonId: string,
+): Promise<{ ok: boolean; message?: string }> {
   // trip_id bleibt bewusst `null`: audit_log.trip_id trägt
   // `REFERENCES trips(id) ON DELETE SET NULL` (Migration 0006) — selbst ein
   // Insert MIT der echten tripId vor dem DELETE würde vom nachfolgenden
@@ -639,8 +733,9 @@ export async function deleteTrip(tripId: string): Promise<{ ok: boolean; message
     operation: "DELETE",
     record_id: tripId,
     trip_id: null,
-    actor_person_id: auth.personId,
+    actor_person_id: actorPersonId,
   });
   revalidatePath("/");
+  revalidatePath("/stats");
   return { ok: true };
 }

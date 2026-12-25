@@ -15,7 +15,7 @@ vi.mock("@/lib/auth/authz", () => ({
   isAdmin: vi.fn(),
 }));
 vi.mock("@/lib/queries/prepayments", () => ({ getPrepaymentPoolBalances: vi.fn() }));
-vi.mock("@/lib/queries/prepayment-items", () => ({ getItemPotBalances: vi.fn() }));
+vi.mock("@/lib/queries/prepayment-items", () => ({ getItemPotBalances: vi.fn(), getItems: vi.fn() }));
 vi.mock("@/lib/queries/surplus", () => ({ getSurpluses: vi.fn() }));
 vi.mock("@/lib/db/audit", () => ({ logAudit: vi.fn() }));
 
@@ -23,7 +23,7 @@ import { purgeTripNow } from "@/lib/actions/trips";
 import { requireSkipperOrAdmin, requireTripOwnerOrAdmin } from "@/lib/auth/authz";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPrepaymentPoolBalances } from "@/lib/queries/prepayments";
-import { getItemPotBalances } from "@/lib/queries/prepayment-items";
+import { getItemPotBalances, getItems } from "@/lib/queries/prepayment-items";
 import { getSurpluses } from "@/lib/queries/surplus";
 
 const TRIP = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -40,6 +40,7 @@ beforeEach(() => {
     .mockResolvedValue([{ person_id: P1, soll: 100, paid: 100, balance: 0 }]);
   vi.mocked(getItemPotBalances).mockReset().mockResolvedValue(new Map([[P1, 0]]));
   vi.mocked(getSurpluses).mockReset().mockResolvedValue([]);
+  vi.mocked(getItems).mockReset().mockResolvedValue([]);
 });
 
 describe("purgeTripNow force", () => {

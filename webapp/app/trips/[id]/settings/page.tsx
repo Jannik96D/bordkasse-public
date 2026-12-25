@@ -5,6 +5,7 @@ import { getItems } from "@/lib/queries/prepayment-items";
 import { getCurrentPerson } from "@/lib/auth/get-current-person";
 import { isAdmin } from "@/lib/auth/authz";
 import { tripVocab } from "@/lib/trip-vocab";
+import { todayIso } from "@/lib/utils";
 import { CrewSection } from "./crew-section";
 import { CategorySection } from "./category-section";
 import { ArchiveBlock } from "./archive-block";
@@ -39,6 +40,7 @@ export default async function SettingsPage({
   // ebenso jeder Admin (auch wenn er nicht Member ist).
   const myMember = members.find((m) => m.person_id === person?.id);
   const canEdit = admin || !!myMember?.is_skipper;
+  const isOwnerOrAdmin = admin || (!!person && trip.skipper_id === person.id);
   const vocab = tripVocab(trip.trip_type);
 
   return (
@@ -85,8 +87,19 @@ export default async function SettingsPage({
         />
       )}
       <CategorySection tripId={id} categories={categories} canEdit={canEdit} />
-      {canEdit && <ArchiveBlock tripId={id} archived={trip.archived} />}
-      {canEdit && !trip.retention_purged_at && <RetentionBlock tripId={id} canForce={admin || trip.skipper_id === person?.id} />}
+      {canEdit && (
+        <ArchiveBlock
+          tripId={id}
+          archived={trip.archived}
+          canDelete={isOwnerOrAdmin}
+          confirmName={
+            trip.retention_purged_at || (trip.settlement_announced_at && trip.end_date < todayIso())
+              ? trip.name
+              : undefined
+          }
+        />
+      )}
+      {canEdit && !trip.retention_purged_at && <RetentionBlock tripId={id} canForce={isOwnerOrAdmin} />}
     </main>
   );
 }
