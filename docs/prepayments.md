@@ -448,7 +448,10 @@ in [`lib/actions/prepayments.ts`](../webapp/lib/actions/prepayments.ts)). Für d
 Anzahlung gilt in beiden Modi die Annahme aus der Iteration: **„Ersatz übernimmt
 Anzahlung direkt"** — B hat A privat ausbezahlt, deshalb wandern Soll UND bereits
 geleistete Zahlungen auf B. Die App bildet die private Rückzahlung B → A bewusst
-nicht ab; sie steht nur als `transferred_sum` im Audit-Log.
+nicht ab; sie steht nur als `transferred_sum` im Audit-Log. Hatte A von der
+vorstreckenden Person schon etwas mit Rate zurückbekommen, wandert in Modus 2
+auch diese Rückzahlung auf B (`v_pool_credits.is_refund`), sonst bekäme B den
+Betrag ein zweites Mal gut. In Modus 1 blockiert sie den Wechsel.
 
 Der Skipper wählt im Formular explizit einen von zwei Modi.
 

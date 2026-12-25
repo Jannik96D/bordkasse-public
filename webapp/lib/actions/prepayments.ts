@@ -1434,7 +1434,41 @@ export async function replaceMember(
     return { status: "error", message: dbErr(creditsSelectErr, "Gutschriften konnten nicht geladen werden.") };
   }
   const reassignable = (creditsToReassign ?? []).filter((c) => c.credit_to !== old_person_id);
-  const transferredSum = reassignable.reduce((sum, c) => sum + Number(c.amount), 0);
+  let transferredSum = reassignable.reduce((sum, c) => sum + Number(c.amount), 0);
+
+  // Variante b: Rückzahlungen mit Rate (vorstreckende Person → A) wandern mit
+  // den Einzahlungen. Blieben sie bei A, hätte A keine Einzahlung mehr, und
+  // v_pool_credits hielte die Rückzahlung für eine Einzahlung: B bekäme den
+  // schon zurückgezahlten Betrag ein zweites Mal gut. Zuerst umhängen, denn
+  // die View erkennt sie nur, solange die Einzahlungen noch bei A stehen (auch
+  // bei einem zweiten Versuch nach einem Abbruch dazwischen). Im klassischen
+  // Pfad blockiert credit_to = A den Wechsel schon vorher.
+  if (handoverMode) {
+    const { data: refunds, error: refundsErr } = await supabase
+      .from("v_pool_credits")
+      .select("transaction_id, amount")
+      .eq("trip_id", trip_id)
+      .eq("credit_to", old_person_id)
+      .eq("is_refund", true);
+    if (refundsErr) {
+      return { status: "error", message: dbErr(refundsErr, "Rückzahlungen konnten nicht geladen werden.") };
+    }
+    if (refunds && refunds.length > 0) {
+      const { error: refundMoveErr } = await supabase
+        .from("transactions")
+        .update({ credit_to: newPersonId })
+        .eq("trip_id", trip_id)
+        .in(
+          "id",
+          refunds.map((c) => c.transaction_id),
+        );
+      if (refundMoveErr) {
+        return { status: "error", message: dbErr(refundMoveErr, "Rückzahlungen konnten nicht übertragen werden.") };
+      }
+      transferredSum -= refunds.reduce((sum, c) => sum + Number(c.amount), 0);
+    }
+  }
+
   if (reassignable.length > 0) {
     const { error: reassignErr } = await supabase
       .from("transactions")
