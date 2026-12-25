@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS trip_payment_details (
   payer_ids  UUID[] NOT NULL,
   sealed     TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Seit wann niemand der Person mehr etwas schuldet (setzt der Purge-Cron).
+  idle_since TIMESTAMPTZ,
   PRIMARY KEY (trip_id, person_id),
   FOREIGN KEY (trip_id, person_id) REFERENCES trip_members(trip_id, person_id) ON DELETE CASCADE,
   -- Gürtel gegen versehentlichen Klartext.

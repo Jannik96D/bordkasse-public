@@ -6,9 +6,11 @@ import {
 } from "@/lib/actions/payment-details";
 import { useConfirm } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast-provider";
-import { cn } from "@/lib/utils";
+import { cn, formatEuro } from "@/lib/utils";
 
-type Payer = { id: string; name: string };
+type Payer = { id: string; name: string; amount: number; hasLogin: boolean };
+
+const DELETED_WHEN = "wenige Tage nachdem alle gezahlt haben, spätestens nach 90 Tagen";
 
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} und ${names.at(-1)}`;
@@ -20,9 +22,10 @@ const secondary =
 /** Für Personen, die nach der Abrechnung Geld bekommen: eigene Zahlungsdaten freigeben. */
 export function PaymentRelease({
   tripId,
-  payers,
+  payers: all,
   releasedTo,
   knownWero = "",
+  changed = false,
 }: {
   tripId: string;
   /** Wer mir gerade Geld schuldet. */
@@ -31,20 +34,38 @@ export function PaymentRelease({
   releasedTo: string[] | null;
   /** Eigener Wero-Kontakt aus dem Anzahlungsplan, zum Vorausfüllen. */
   knownWero?: string;
+  /** Seit der letzten Abrechnungsmail wurde etwas geändert. */
+  changed?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const { confirm, confirmDialog } = useConfirm();
   const { show } = useToast();
 
+  const payers = all.filter((p) => p.hasLogin);
+  const noLogin = all.filter((p) => !p.hasLogin);
+  // Ohne Login kann niemand die Daten abrufen (und der Skipper könnte sich als
+  // diese Person anmelden): siehe confirmedPayers.
+  const noLoginHint = noLogin.length > 0 && (
+    <p className="mt-2 text-ink-soft">
+      {list(noLogin.map((p) => p.name))} {noLogin.length === 1 ? "hat" : "haben"} sich noch nicht angemeldet. Sag dort
+      selbst Bescheid, wohin das Geld gehen soll.
+    </p>
+  );
+  const changedHint = changed && (
+    <p className="mt-2">Seit der letzten Abrechnungsmail wurde etwas geändert. Prüfe, ob Namen und Beträge stimmen.</p>
+  );
+
   if (releasedTo === null) {
-    if (payers.length === 0) return null;
+    if (all.length === 0) return null;
     return (
       <div className={box}>
         <p>
-          Du bekommst Geld von <strong>{list(payers.map((p) => p.name))}</strong>.
+          Du bekommst Geld von <strong>{list(all.map((p) => p.name))}</strong>.
         </p>
-        {open ? (
+        {noLoginHint}
+        {payers.length > 0 && changedHint}
+        {payers.length === 0 ? null : open ? (
           <ReleaseForm tripId={tripId} payers={payers} knownWero={knownWero} onClose={() => setOpen(false)} />
         ) : (
           <button type="button" onClick={() => setOpen(true)} className={cn(secondary, "mt-2")}>
@@ -69,28 +90,31 @@ export function PaymentRelease({
         {seeing.length > 0 ? (
           <>
             Deine Zahlungsdaten sind für <strong>{list(seeing.map((p) => p.name))}</strong> freigegeben. Sie werden
-            gelöscht, sobald alle gezahlt haben.
+            gelöscht, {DELETED_WHEN}.
           </>
         ) : (
-          "Deine Zahlungsdaten sind noch gespeichert und werden in den nächsten Tagen gelöscht."
+          `Von denen, für die du deine Zahlungsdaten freigegeben hast, schuldet dir niemand mehr etwas. Sie werden gelöscht, ${DELETED_WHEN}.`
         )}
       </p>
+      {noLoginHint}
       {added.length > 0 && (
-        <p className="mt-2">
-          Neu dazugekommen: <strong>{list(added.map((p) => p.name))}</strong>. Gib die Daten nur frei, wenn das stimmt.
-        </p>
+        <>
+          <p className="mt-2">Neu dazugekommen. Gib die Daten nur frei, wenn die Schuld stimmt:</p>
+          {changedHint}
+        </>
       )}
       <div className="mt-2 flex flex-wrap gap-2">
-        {added.length > 0 && (
+        {added.map((p) => (
           <button
+            key={p.id}
             type="button"
             disabled={pending}
-            onClick={() => run(() => extendPaymentRelease(tripId, added.map((p) => p.id)), "Freigegeben.")}
+            onClick={() => run(() => extendPaymentRelease(tripId, [p.id]), "Freigegeben.")}
             className={secondary}
           >
-            Auch für {list(added.map((p) => p.name))} freigeben
+            Für {p.name} freigeben ({formatEuro(p.amount)})
           </button>
-        )}
+        ))}
         <button
           type="button"
           disabled={pending}
@@ -122,6 +146,8 @@ function ReleaseForm({
   // Kontrolliert: React leert unkontrollierte Felder nach jeder Form-Action,
   // auch nach einem Fehler.
   const [values, setValues] = useState({ wero: knownWero, iban: "", account_holder: "", paypal: "" });
+  const [chosen, setChosen] = useState(() => payers.map((p) => p.id));
+  const names = payers.filter((p) => chosen.includes(p.id)).map((p) => p.name);
   const errorField = state.status === "error" ? state.field : undefined;
 
   const field = (name: keyof typeof values, label: string, hint: string | null, extra: React.ComponentProps<"input">) => (
@@ -151,12 +177,25 @@ function ReleaseForm({
   return (
     <form action={formAction} className="mt-3 space-y-3 border-t border-rule pt-3">
       <input type="hidden" name="trip_id" value={tripId} />
-      {payers.map((p) => (
-        <input key={p.id} type="hidden" name="payer_ids" value={p.id} />
-      ))}
+      <fieldset>
+        <legend className="font-medium">Wer soll sie sehen?</legend>
+        {payers.map((p) => (
+          <label key={p.id} className="flex min-h-touch cursor-pointer items-center gap-3">
+            <input
+              type="checkbox"
+              name="payer_ids"
+              value={p.id}
+              checked={chosen.includes(p.id)}
+              onChange={(e) => setChosen((c) => (e.target.checked ? [...c, p.id] : c.filter((x) => x !== p.id)))}
+              className="h-5 w-5 accent-primary"
+            />
+            <span className="flex-1">{p.name}</span>
+            <span className="tabular-nums">{formatEuro(p.amount)}</span>
+          </label>
+        ))}
+      </fieldset>
       <p className="text-ink-soft">
-        Ein Weg genügt. Sehen können die Daten nur {list(payers.map((p) => p.name))}. Sie werden verschlüsselt
-        gespeichert und gelöscht, sobald alle gezahlt haben.
+        Ein Weg genügt. Die Daten werden verschlüsselt gespeichert und gelöscht, {DELETED_WHEN}.
       </p>
       {field("wero", "Wero", knownWero
         ? "Aus deinem Anzahlungsplan übernommen. Stimmt das noch?"
@@ -174,10 +213,10 @@ function ReleaseForm({
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
-          disabled={pending}
+          disabled={pending || names.length === 0}
           className="min-h-touch rounded-md bg-primary px-4 font-medium text-paper hover:bg-navy-dark disabled:opacity-60"
         >
-          {pending ? "Gebe frei …" : `Für ${list(payers.map((p) => p.name))} freigeben`}
+          {pending ? "Gebe frei …" : names.length > 0 ? `Für ${list(names)} freigeben` : "Bitte jemanden auswählen"}
         </button>
         <button type="button" onClick={onClose} className="min-h-touch rounded-md px-3 font-medium text-ink-soft hover:text-ink">
           Abbrechen

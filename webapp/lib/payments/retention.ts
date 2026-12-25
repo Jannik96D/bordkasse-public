@@ -5,15 +5,27 @@ import { openDebts } from "./release";
 type Admin = ReturnType<typeof createAdminClient>;
 
 const HOUR = 3_600_000;
-/** Karenz nach dem letzten Häkchen: für Fehlklicks und „erst abhaken, dann überweisen". */
-export const PAID_GRACE_HOURS = 48;
+/**
+ * So lange muss durchgehend „niemand schuldet mir mehr etwas" gelten. Sonst
+ * könnte schon eine kurzzeitig falsche Buchung oder ein Fehlklick die Daten
+ * kosten. 47 statt 48 Stunden, weil der tägliche Lauf nie sekundengenau startet.
+ */
+export const IDLE_HOURS = 47;
 /** Spätestens dann, auch wenn jemand nie zahlt. Neu freigeben geht jederzeit. */
 export const MAX_DAYS = 90;
 
+interface Row {
+  trip_id: string;
+  person_id: string;
+  updated_at: string;
+  idle_since: string | null;
+}
+
 /**
- * Löscht Zahlungsdaten, die niemand mehr braucht: alle haben gezahlt (nach der
- * Karenz) oder die Höchstdauer ist um. Täglich aus dem Purge-Cron. Wirft nie;
- * ein Fehler zählt und wird morgen erneut versucht.
+ * Löscht Zahlungsdaten, die niemand mehr braucht. Täglich aus dem Purge-Cron:
+ * der erste Lauf ohne offene Schuld merkt sich den Zeitpunkt (`idle_since`),
+ * ein späterer löscht; wird dazwischen wieder etwas offen, beginnt es von vorn.
+ * Wirft nie; ein Fehler zählt und wird morgen erneut versucht.
  *
  * Gleich mit weg sind sie außerdem, wenn die Person sie selbst löscht, den Törn
  * verlässt, ihr Konto löscht oder der Törn gelöscht wird (FKs in 0069).
@@ -23,11 +35,13 @@ export async function cleanupPaymentDetails(
   nowMs: number = Date.now(),
 ): Promise<{ deleted: number; failed: number }> {
   const result = { deleted: 0, failed: 0 };
-  let rows: { trip_id: string; person_id: string; updated_at: string }[];
+  let rows: Row[];
   try {
-    const { data, error } = await supabase.from("trip_payment_details").select("trip_id, person_id, updated_at");
+    const { data, error } = await supabase
+      .from("trip_payment_details")
+      .select("trip_id, person_id, updated_at, idle_since");
     if (error) throw new Error(error.message);
-    rows = (data ?? []) as typeof rows;
+    rows = (data ?? []) as Row[];
   } catch (e) {
     console.error("[bordkasse:payment] Aufräumen:", e instanceof Error ? e.message : "unbekannt");
     return { deleted: 0, failed: 1 };
@@ -35,17 +49,7 @@ export async function cleanupPaymentDetails(
 
   for (const row of rows) {
     try {
-      if (nowMs - Date.parse(row.updated_at) < MAX_DAYS * 24 * HOUR && (await stillNeeded(supabase, row, nowMs))) continue;
-      const { data, error } = await supabase
-        .from("trip_payment_details")
-        .delete()
-        .eq("trip_id", row.trip_id)
-        .eq("person_id", row.person_id)
-        // Inzwischen neu freigegeben? Dann nicht anfassen.
-        .eq("updated_at", row.updated_at)
-        .select("person_id");
-      if (error) throw new Error(error.message);
-      result.deleted += data?.length ?? 0;
+      if (await isDue(supabase, row, nowMs)) result.deleted += await remove(supabase, row);
     } catch (e) {
       console.error("[bordkasse:payment] Aufräumen:", e instanceof Error ? e.message : "unbekannt");
       result.failed += 1;
@@ -54,18 +58,32 @@ export async function cleanupPaymentDetails(
   return result;
 }
 
-async function stillNeeded(
-  supabase: Admin,
-  row: { trip_id: string; person_id: string },
-  nowMs: number,
-): Promise<boolean> {
-  if ((await openDebts(supabase, row.trip_id)).some((d) => d.to_person_id === row.person_id)) return true;
+async function isDue(supabase: Admin, row: Row, nowMs: number): Promise<boolean> {
+  if (nowMs - Date.parse(row.updated_at) >= MAX_DAYS * 24 * HOUR) return true;
+  const open = (await openDebts(supabase, row.trip_id)).some((d) => d.to_person_id === row.person_id);
+  if (!open && row.idle_since) return nowMs - Date.parse(row.idle_since) >= IDLE_HOURS * HOUR;
+  const idle_since = open ? null : new Date(nowMs).toISOString();
+  if (idle_since !== row.idle_since) {
+    const { error } = await supabase
+      .from("trip_payment_details")
+      .update({ idle_since })
+      .eq("trip_id", row.trip_id)
+      .eq("person_id", row.person_id)
+      .eq("updated_at", row.updated_at);
+    if (error) throw new Error(error.message);
+  }
+  return false;
+}
+
+async function remove(supabase: Admin, row: Row): Promise<number> {
   const { data, error } = await supabase
-    .from("settled_debts")
-    .select("settled_at")
+    .from("trip_payment_details")
+    .delete()
     .eq("trip_id", row.trip_id)
-    .eq("to_person_id", row.person_id)
-    .eq("applies", true);
+    .eq("person_id", row.person_id)
+    // Inzwischen neu freigegeben? Dann nicht anfassen.
+    .eq("updated_at", row.updated_at)
+    .select("person_id");
   if (error) throw new Error(error.message);
-  return (data ?? []).some((s) => nowMs - Date.parse(s.settled_at as string) < PAID_GRACE_HOURS * HOUR);
+  return data?.length ?? 0;
 }

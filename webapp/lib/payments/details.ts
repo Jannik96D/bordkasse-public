@@ -1,5 +1,5 @@
 /**
- * Zahlungsdaten einer Person (Tabelle person_payment_details, 0069): Prüfung,
+ * Zahlungsdaten einer Person (Tabelle trip_payment_details, 0069): Prüfung,
  * Anzeige und die Texte für Überweisung und QR-Code. Rein, ohne DB/Browser.
  */
 

@@ -61,9 +61,9 @@ export default function DatenschutzPage() {
               E-Mail-Adresse), IBAN mit Kontoinhaber oder PayPal.Me-Name eingeben. Sehen
               können sie nur die Personen, für die du sie freigibst und die dir Geld
               schulden. Sie werden verschlüsselt gespeichert, stehen in keiner Mail und
-              werden zwei Tage nach der letzten Zahlung gelöscht, spätestens nach 90 Tagen
-              oder wenn du sie selbst löschst. Verschlüsselte Reste können bis zu 30 Tage
-              in Sicherungskopien liegen.
+              werden wenige Tage nach der letzten Zahlung gelöscht, spätestens nach 90 Tagen
+              oder wenn du sie selbst löschst. In Sicherungskopien können sie danach noch
+              eine Zeit lang verschlüsselt enthalten sein.
             </li>
             <li>
               <strong>Wero-Kontakt im Anzahlungsplan (freiwillig)</strong>: Handynummer oder
@@ -166,6 +166,11 @@ export default function DatenschutzPage() {
             <strong>Profilinformationen</strong> (Anzeigename, optionaler Nachname,
             E-Mail-Adresse, Alkohol-Flag) bleiben gespeichert, solange dein Konto existiert.
             Du kannst dein Konto jederzeit selbst löschen (siehe §8 „Konto selbst löschen“).
+          </p>
+          <p className="mt-2">
+            <strong>Zahlungsdaten</strong> (Wero-Kontakt, IBAN, PayPal) werden wenige Tage nach der
+            letzten Zahlung an dich gelöscht, spätestens 90 Tage nach der Freigabe. Speichert jemand,
+            der dir Geld schickt, den QR-Code als Bild, liegt es auf dessen Gerät.
           </p>
           <p className="mt-2">
             <strong>Törnbezogene Daten werden 30 Tage nach Törnende automatisch gelöscht,</strong>{" "}

@@ -30,6 +30,11 @@ export async function openDebts(supabase: Admin, tripId: string): Promise<Debt[]
   return ((data ?? []) as Debt[]).map((d) => ({ ...d, amount: Number(d.amount) }));
 }
 
+/** So lange nach dem eigenen Häkchen bleiben die Daten sichtbar („erst abhaken, dann überweisen"). */
+export const PAID_VISIBLE_HOURS = 48;
+export const paidRecently = (settledAt: string, nowMs: number) =>
+  nowMs - Date.parse(settledAt) < PAID_VISIBLE_HOURS * 3_600_000;
+
 /** Für die Schuldenseite: nur WER freigegeben hat, nie den Inhalt. */
 export async function releaseState(
   supabase: Admin,
@@ -63,6 +68,7 @@ export async function releaseState(
 export async function paymentFor(
   supabase: Admin,
   args: { tripId: string; ownerId: string; viewerId: string },
+  nowMs: number = Date.now(),
 ): Promise<{ details: PaymentDetails; amount: number } | null> {
   const { tripId, ownerId, viewerId } = args;
   const { data: row, error } = await supabase
@@ -78,16 +84,19 @@ export async function paymentFor(
     .filter((d) => d.from_person_id === viewerId && d.to_person_id === ownerId)
     .reduce((s, d) => s + d.amount, 0);
   if (amount <= 0) {
-    // Schon abgehakt, aber vielleicht noch nicht überwiesen.
+    // Gerade abgehakt, aber vielleicht noch nicht überwiesen. Danach hat die
+    // Person nichts mehr zu zahlen und sieht auch nichts mehr.
     const { data: paid, error: paidErr } = await supabase
       .from("settled_debts")
-      .select("amount")
+      .select("amount, settled_at")
       .eq("trip_id", tripId)
       .eq("from_person_id", viewerId)
       .eq("to_person_id", ownerId)
       .eq("applies", true);
     if (paidErr) throw new Error(paidErr.message);
-    amount = (paid ?? []).reduce((s, p) => s + Number(p.amount), 0);
+    amount = (paid ?? [])
+      .filter((p) => paidRecently(p.settled_at as string, nowMs))
+      .reduce((s, p) => s + Number(p.amount), 0);
   }
   if (amount <= 0) return null;
 

@@ -14,7 +14,7 @@ export function renderPaymentReleaseMail(p: {
   const tripName = cleanLine(p.tripName);
   const subject = `${owner}: Zahlungsdaten für ${tripName}`;
   const intro = `${owner} hat dir für die Abrechnung von „${tripName}“ Zahlungsdaten freigegeben. In der App siehst du unter „Schulden“, wohin du überweist.`;
-  const hint = `Aus Sicherheitsgründen stehen die Daten nur in der App und werden gelöscht, sobald alles bezahlt ist. Eine Mail, die im Namen der ${tripVocab(p.tripType).kitty} direkt eine IBAN nennt, ist nicht von uns.`;
+  const hint = `Aus Sicherheitsgründen stehen die Daten nur in der App und werden dort wieder gelöscht. Überweise am besten bald. Eine Mail, die im Namen der ${tripVocab(p.tripType).kitty} direkt eine IBAN nennt, ist nicht von uns.`;
   const body = `
             <tr>
               <td style="padding:32px 32px 8px 32px;">

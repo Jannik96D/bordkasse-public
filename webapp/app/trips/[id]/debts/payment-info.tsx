@@ -1,8 +1,9 @@
 "use client";
 
-import { ChevronDown, Copy, ExternalLink } from "lucide-react";
+import { ChevronDown, Copy, Download, ExternalLink } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadPaymentInfo, type PaymentInfoData } from "@/lib/actions/payment-details";
+import { pngFile, qrFileName, saveImage } from "@/lib/payments/save-image";
 import { useToast } from "@/components/toast-provider";
 
 /** „So zahlst du": Wero, IBAN, PayPal und GiroCode der empfangenden Person. */
@@ -32,6 +33,14 @@ export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; to
       show(`${label} kopiert.`, { variant: "success" });
     } catch {
       show("Kopieren hat nicht geklappt. Bitte markiere den Text von Hand.", { variant: "error" });
+    }
+  };
+
+  const saveQr = async (qr: string) => {
+    try {
+      if (await saveImage(pngFile(qr, qrFileName(toName)))) show("QR-Code gespeichert.", { variant: "success" });
+    } catch {
+      show("Speichern hat nicht geklappt. Mach stattdessen einen Screenshot.", { variant: "error" });
     }
   };
 
@@ -97,8 +106,17 @@ export function PaymentInfo({ tripId, toPersonId, toName }: { tripId: string; to
               alt={`QR-Code für die Überweisung an ${toName}`}
               className="rounded-md border border-rule bg-white"
             />
+            <button
+              type="button"
+              onClick={() => saveQr(data.qr!)}
+              className="mt-2 inline-flex min-h-touch items-center gap-2 rounded-md border border-primary px-4 font-medium text-primary hover:bg-primary hover:text-paper"
+            >
+              <Download className="h-4 w-4" aria-hidden />
+              QR-Code als Bild speichern
+            </button>
             <p className="mt-1 text-xs text-ink-soft">
-              Mit der Banking-App von einem anderen Gerät scannen oder als Screenshot dort öffnen.
+              Öffne das Bild danach in deiner Banking-App, meist unter „QR-Code“ oder „Fotoüberweisung“.
+              Lösche es, wenn du überwiesen hast: Es enthält die IBAN.
             </p>
           </div>
         )}

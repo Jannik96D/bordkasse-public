@@ -36,8 +36,9 @@ const ago = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 
 const debt = (from: string, to: string, amount = 50) => ({ from_person_id: from, from_name: names[from], to_person_id: to, amount });
 const row = (payers: string[], o: Row = {}) => ({
-  trip_id: TRIP, person_id: ANNA, payer_ids: payers, sealed: sealPaymentDetails(`${TRIP}:${ANNA}`, details), updated_at: ago(24), ...o,
+  trip_id: TRIP, person_id: ANNA, payer_ids: payers, sealed: sealPaymentDetails(`${TRIP}:${ANNA}`, details), updated_at: ago(24), idle_since: null, ...o,
 });
+let ghosts: string[] = [];
 let debts: Record<string, ReturnType<typeof debt>[]> = {};
 
 function setup(rows: Row[] = [], o: { trip?: Row; settled?: Row[] } = {}) {
@@ -47,7 +48,7 @@ function setup(rows: Row[] = [], o: { trip?: Row; settled?: Row[] } = {}) {
     })),
     trip_payment_details: rows,
     settled_debts: o.settled ?? [],
-    persons: Object.entries(names).map(([pid, display_name]) => ({ id: pid, display_name })),
+    persons: Object.entries(names).map(([pid, display_name]) => ({ id: pid, display_name, auth_user_id: ghosts.includes(pid) ? null : `auth-${pid}` })),
     persons_private: Object.entries(names).map(([person_id, n]) => ({ person_id, email: `${n.toLowerCase()}@example.test` })),
   });
   f.onRpc("simplify_debts", (a) => ({ data: debts[a.p_trip_id as string] ?? [] }));
@@ -68,6 +69,7 @@ beforeEach(() => {
   vi.stubEnv("PAYMENT_DETAILS_KEY", KEY);
   vi.spyOn(console, "error").mockImplementation(() => {});
   debts = { [TRIP]: [debt(BEN, ANNA)] };
+  ghosts = [];
   as(ANNA);
 });
 
@@ -108,11 +110,12 @@ describe("wer sieht die Daten?", () => {
     vi.mocked(requireMember).mockResolvedValue({ ok: false, message: "nein" });
     expect((await loadPaymentInfo(TRIP, ANNA)).ok).toBe(false);
   });
-  it("erst abgehakt, dann überweisen: Ben sieht sie noch", async () => {
-    debts = {};
-    setup([row([BEN])], { settled: [{ id: "s", trip_id: TRIP, from_person_id: BEN, to_person_id: ANNA, amount: 50, applies: true }] });
+  it.each([[1, true], [49, false]])("%s h nach dem eigenen Häkchen sichtbar: %s, auch wenn andere noch schulden", async (hours, visible) => {
+    debts = { [TRIP]: [debt(CLARA, ANNA)] };
+    const settled_at = new Date(Date.now() - hours * 3_600_000).toISOString();
+    setup([row([BEN, CLARA])], { settled: [{ id: "s", trip_id: TRIP, from_person_id: BEN, to_person_id: ANNA, amount: 50, applies: true, settled_at }] });
     as(BEN);
-    expect(await loadPaymentInfo(TRIP, ANNA)).toMatchObject({ ok: true, data: { amount: "50,00" } });
+    expect((await loadPaymentInfo(TRIP, ANNA)).ok).toBe(visible);
   });
   it("die Seite erfährt nur, WER freigegeben hat", async () => {
     const f = setup([row([BEN])]);
@@ -149,6 +152,21 @@ describe("freigeben", () => {
     expect(saved).toMatchObject({ trip_id: TRIP, person_id: ANNA, payer_ids: [BEN] });
     expect(JSON.stringify(f.writes)).not.toMatch(/DE89|4915112345678|Müller/);
     expect(openPaymentDetails(`${TRIP}:${ANNA}`, saved.sealed as string)).toMatchObject({ iban: IBAN, weroId: "+4915112345678" });
+  });
+  it("Personen ohne Login bekommen keine Freigabe (der Skipper könnte sich als sie anmelden)", async () => {
+    ghosts = [CLARA];
+    const f = setup();
+    debts[TRIP].push(debt(CLARA, ANNA));
+    expect((await release({ paypal: "annaM", payer_ids: [CLARA] })).status).toBe("error");
+    expect(await release({ paypal: "annaM", payer_ids: [BEN, CLARA] })).toEqual({ status: "ok" });
+    expect(f.rows("trip_payment_details")[0].payer_ids).toEqual([BEN]);
+    expect((await extendPaymentRelease(TRIP, [CLARA])).ok).toBe(false);
+  });
+  it("wer nur anderen etwas schuldet, bekommt keine Freigabe", async () => {
+    const f = setup();
+    debts[TRIP].push(debt(CLARA, BEN));
+    expect(await release({ paypal: "annaM", payer_ids: [BEN, CLARA] })).toEqual({ status: "ok" });
+    expect(f.rows("trip_payment_details")[0].payer_ids).toEqual([BEN]);
   });
   it("Mail und Push gehen nur an Freigegebene und nennen keine Daten", async () => {
     setup();
@@ -208,34 +226,52 @@ describe("freigeben", () => {
 });
 
 describe("automatisch löschen", () => {
-  const paid = (h: number, o: Row = {}) => ({ id: `s${h}`, trip_id: TRIP, from_person_id: BEN, to_person_id: ANNA, amount: 50, applies: true, settled_at: ago(h), ...o });
-  it.each<[string, boolean, Row[], number, number]>([
-    ["noch offen → bleibt", true, [], 24, 1],
-    ["gerade alles bezahlt → 48 Stunden Karenz", false, [paid(47)], 100, 1],
-    ["seit 48 Stunden bezahlt → weg", false, [paid(49)], 100, 0],
-    ["eine von zwei Zahlungen ist frisch → bleibt", false, [paid(49), paid(5)], 100, 1],
-    ["Häkchen an andere zählt nicht", false, [paid(5, { to_person_id: BEN })], 100, 0],
-    ["keine Schuld mehr nach Korrektur → weg", false, [], 24, 0],
-    ["nach 90 Tagen auch bei offener Schuld → weg", true, [], 90 * 24, 0],
-  ])("%s", async (_n, open, settled, age, left) => {
-    debts = open ? debts : {};
-    const f = setup([row([BEN], { updated_at: ago(age) })], { settled });
-    expect(await cleanupPaymentDetails(f.client as never, NOW)).toEqual({ deleted: 1 - left, failed: 0 });
-    expect(f.rows("trip_payment_details")).toHaveLength(left);
+  const run = (f: ReturnType<typeof setup>, now = NOW) => cleanupPaymentDetails(f.client as never, now);
+  const left = (f: ReturnType<typeof setup>) => f.rows("trip_payment_details").length;
+  const DAY = 24 * 3_600_000;
+
+  it("bleibt, solange jemand schuldet", async () => {
+    const f = setup([row([BEN])]);
+    for (let d = 0; d < 5; d++) await run(f, NOW + d * DAY);
+    expect(left(f)).toBe(1);
+  });
+  it("alle haben gezahlt: nach zwei weiteren Tagen weg", async () => {
+    debts = {};
+    const f = setup([row([BEN])]);
+    expect(await run(f)).toEqual({ deleted: 0, failed: 0 });
+    await run(f, NOW + DAY);
+    expect(left(f)).toBe(1);
+    expect(await run(f, NOW + 2 * DAY - 60_000)).toEqual({ deleted: 1, failed: 0 }); // Cron startet etwas früher
+    expect(left(f)).toBe(0);
+  });
+  it("eine kurzzeitig falsche Buchung oder ein Fehlklick löscht nichts", async () => {
+    const f = setup([row([BEN])]);
+    const real = debts;
+    debts = {};
+    await run(f);
+    debts = real;
+    await run(f, NOW + DAY);
+    expect(f.rows("trip_payment_details")[0].idle_since).toBeNull();
+    debts = {};
+    await run(f, NOW + 2 * DAY);
+    expect(left(f)).toBe(1);
+  });
+  it("nach 90 Tagen weg, auch bei offener Schuld", async () => {
+    const f = setup([row([BEN], { updated_at: ago(90 * 24) })]);
+    expect(await run(f)).toEqual({ deleted: 1, failed: 0 });
   });
   it("währenddessen neu freigegeben → bleibt", async () => {
     debts = {};
-    const f = setup([row([BEN])]);
-    f.onFrom("settled_debts", 1, () => { f.rows("trip_payment_details")[0].updated_at = ago(0); });
-    await cleanupPaymentDetails(f.client as never, NOW);
-    expect(f.rows("trip_payment_details")).toHaveLength(1);
+    const f = setup([row([BEN], { idle_since: ago(72) })]);
+    f.onRpc("simplify_debts", () => { f.rows("trip_payment_details")[0].updated_at = ago(0); return { data: [] }; });
+    await run(f);
+    expect(left(f)).toBe(1);
   });
   it("Lesefehler zählt, löscht nichts", async () => {
-    debts = {};
-    const f = setup([row([BEN])]);
-    f.failOn({ table: "settled_debts", action: "select" });
-    expect(await cleanupPaymentDetails(f.client as never, NOW)).toEqual({ deleted: 0, failed: 1 });
-    expect(f.rows("trip_payment_details")).toHaveLength(1);
+    const f = setup([row([BEN], { idle_since: ago(72) })]);
+    f.onRpc("simplify_debts", () => ({ error: { message: "boom" } }));
+    expect(await run(f)).toEqual({ deleted: 0, failed: 1 });
+    expect(left(f)).toBe(1);
   });
 });
 

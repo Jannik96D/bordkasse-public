@@ -61,14 +61,24 @@ async function guard(tripId: unknown): Promise<
   return { ok: true, tripId: parsed.data, me: auth.personId, supabase, trip };
 }
 
-/** Nur wer mir gerade wirklich etwas schuldet UND im Formular angezeigt wurde. */
-async function confirmedPayers(supabase: Admin, tripId: string, me: string, shown: unknown[]): Promise<string[]> {
-  const asked = new Set(shown.filter((v): v is string => typeof v === "string"));
+/**
+ * Nur wer mir gerade wirklich etwas schuldet, im Formular ausgewählt wurde UND
+ * sich schon einmal angemeldet hat. Bei Personen ohne Login kann der Skipper
+ * Name und E-Mail-Adresse ändern und sich dann als sie anmelden: eine Freigabe
+ * an sie wäre eine an ihn.
+ */
+async function confirmedPayers(supabase: Admin, tripId: string, me: string, chosen: unknown[]): Promise<string[]> {
+  const asked = new Set(chosen.filter((v): v is string => typeof v === "string"));
   const debtors = (await openDebts(supabase, tripId)).filter((d) => d.to_person_id === me).map((d) => d.from_person_id);
-  return [...new Set(debtors)].filter((id) => asked.has(id));
+  const ids = [...new Set(debtors)].filter((id) => asked.has(id));
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase.from("persons").select("id").in("id", ids).not("auth_user_id", "is", null);
+  if (error) throw new Error(error.code ?? "unbekannt");
+  const withLogin = new Set((data ?? []).map((p) => p.id as string));
+  return ids.filter((id) => withLogin.has(id));
 }
 
-const NO_PAYERS = "Die Überweisungen haben sich geändert. Bitte lade die Seite neu und prüfe die Namen.";
+const NO_PAYERS = "Bitte wähle mindestens eine Person aus, die dir gerade Geld schuldet. Stimmt die Liste nicht mehr, lade die Seite neu.";
 
 /** Zahlungsdaten eingeben und für die angezeigten Personen freigeben. */
 export async function releasePaymentDetails(_prev: ReleaseState, formData: FormData): Promise<ReleaseState> {
@@ -120,7 +130,7 @@ export async function releasePaymentDetails(_prev: ReleaseState, formData: FormD
       return { status: "error", message: RETRY };
     }
     const { error } = await g.supabase.from("trip_payment_details").upsert(
-      { trip_id: g.tripId, person_id: g.me, payer_ids: payers, sealed, updated_at: new Date().toISOString() },
+      { trip_id: g.tripId, person_id: g.me, payer_ids: payers, sealed, idle_since: null, updated_at: new Date().toISOString() },
       { onConflict: "trip_id,person_id" },
     );
     if (error) throw new Error(error.code ?? "unbekannt");
@@ -148,7 +158,7 @@ export async function extendPaymentRelease(tripId: string, payerIds: string[]): 
     if (added.length === 0) return { ok: false, message: NO_PAYERS };
     const { data: saved, error: upErr } = await g.supabase
       .from("trip_payment_details")
-      .update({ payer_ids: [...before, ...added], updated_at: new Date().toISOString() })
+      .update({ payer_ids: [...before, ...added], idle_since: null, updated_at: new Date().toISOString() })
       .eq("trip_id", g.tripId)
       .eq("person_id", g.me)
       .select("person_id");

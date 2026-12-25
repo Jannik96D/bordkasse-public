@@ -273,16 +273,41 @@ const features: Feature[] = [
           jemand anderes für die beiden ab, steht der Name dabei.
         </p>
         <p className="mt-2">
-          Bekommst du Geld, kannst du nach der Abrechnung Wero, IBAN oder PayPal
-          für genau die Personen freigeben, die dir etwas schulden. Sie sehen
-          dann hier, wohin sie überweisen, bei einer IBAN samt QR-Code für die
-          Banking-App. Sind alle Zahlungen da, löscht die App die Daten. Ist eine Woche
+          Ist eine Woche
           nach der Abrechnung noch etwas offen, erinnert die App einmal daran.
         </p>
       </>
     ),
     screenshot: "/about/08-schulden.webp",
     alt: "Schuldenübersicht mit Bezahlt-Häkchen",
+  },
+  {
+    id: "zahlungsdaten",
+    title: "Zahlungsdaten nur für die Richtigen",
+    lead: "Wer Geld bekommt, gibt Wero, IBAN oder PayPal für genau die Personen frei, die etwas schulden.",
+    body: (
+      <>
+        <p>
+          Nach der Abrechnung siehst du unter „Schulden“, wer dir Geld schickt.
+          Du trägst ein, wie du es bekommen möchtest, und hakst an, wer die
+          Daten sehen darf. Auch Skipper und Admin sehen sie nicht, solange du
+          sie ihnen nicht freigibst.
+        </p>
+        <p className="mt-2">
+          Die anderen tippen auf „So zahlst du“ und kopieren Nummer, IBAN,
+          Betrag und Verwendungszweck. Bei einer IBAN gibt es dazu einen
+          QR-Code, den man als Bild speichern und in der Banking-App öffnen
+          kann.
+        </p>
+        <p className="mt-2">
+          Die App speichert die Daten verschlüsselt, schreibt sie in keine Mail
+          und löscht sie wenige Tage, nachdem alle gezahlt haben, spätestens
+          nach 90 Tagen.
+        </p>
+      </>
+    ),
+    screenshot: "/about/21-zahlungsdaten.webp",
+    alt: "Aufgeklappte Zahlungsdaten mit Wero-Nummer, IBAN, Betrag und QR-Code",
   },
   {
     id: "statistik",
@@ -609,7 +634,7 @@ const PHASES: Phase[] = [
     Icon: Wallet,
     title: "Abrechnung",
     lead: "Wer bekommt Geld zurück, wer zahlt nach? Die App rechnet den Ausgleich auf möglichst wenige Überweisungen herunter, abgehakt wird gemeinsam.",
-    featureIds: ["bilanz", "schulden"],
+    featureIds: ["bilanz", "schulden", "zahlungsdaten"],
   },
   {
     id: "nach-dem-toern",
