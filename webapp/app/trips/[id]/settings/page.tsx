@@ -9,6 +9,7 @@ import { todayIso } from "@/lib/utils";
 import { CrewSection } from "./crew-section";
 import { CategorySection } from "./category-section";
 import { ArchiveBlock } from "./archive-block";
+import { NameSection } from "./name-section";
 import { DatesSection } from "./dates-section";
 import { TripTypeSection } from "./trip-type-section";
 import { CurrencySection } from "./currency-section";
@@ -51,6 +52,7 @@ export default async function SettingsPage({
           können nur {vocab.skipper} oder Admin bearbeiten.
         </p>
       )}
+      {canEdit && !trip.retention_purged_at && <NameSection tripId={id} name={trip.name} />}
       {canEdit && (
         <DatesSection
           tripId={id}
