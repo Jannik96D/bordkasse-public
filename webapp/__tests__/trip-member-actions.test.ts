@@ -487,6 +487,8 @@ describe("updateMember — Ghost-Merge lehnt Törn-übergreifende Mitgliedschaft
       { table: "settled_debts", response: { error: null } },
       // 16. prepayment_plan: advancer_person_id
       { table: "prepayment_plan", response: { error: null } },
+      // 16b. trip_payment_details: payer_ids umhängen (hier keine Zeilen)
+      { table: "trip_payment_details", response: { data: [], error: null } },
       // 17. persons_private: Ghost löschen
       { table: "persons_private", response: { error: null } },
       // 18. persons: Ghost löschen

@@ -28,19 +28,20 @@ it("zeigt Beträge, lässt Einzelne abwählen und nennt Personen ohne Login", as
   expect(box.textContent).toContain("Opa hat sich noch nicht angemeldet");
   await click(button("Zahlungsdaten freigeben"));
   const boxes = [...box.querySelectorAll<HTMLInputElement>("input[name=payer_ids]")];
-  expect(boxes.map((b) => b.value)).toEqual(["ben", "clara"]);
+  expect(boxes.map((b) => b.value)).toEqual(["ben", "clara", "opa"]);
   expect(box.querySelector("fieldset")!.textContent).toMatch(/Ben50,00.*Clara1,00/);
   expect(box.querySelector<HTMLInputElement>("input[name=wero]")!.value).toBe("+4915112345678");
+  await click(boxes[2]);
   await click(boxes[1]);
   expect(button("Für Ben freigeben")).toBeTruthy();
   await click(boxes[0]);
   expect(button("Bitte jemanden auswählen")!.disabled).toBe(true);
 });
 
-it("neu Dazugekommene werden einzeln freigegeben, Personen ohne Login gar nicht", async () => {
+it("neu Dazugekommene werden einzeln freigegeben, auch Personen ohne Login", async () => {
   const { box, button, click } = await render({ releasedTo: ["ben"], changed: true });
   expect(box.textContent).toContain("wurde etwas geändert");
-  expect(button("Für Opa")).toBeUndefined();
+  expect(button("Für Opa freigeben")).toBeTruthy();
   await click(button("Für Clara freigeben"));
   expect(extendPaymentRelease).toHaveBeenCalledWith("t", ["clara"], "settlement");
 });

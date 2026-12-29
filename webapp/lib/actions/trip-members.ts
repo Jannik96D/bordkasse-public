@@ -1405,6 +1405,27 @@ async function mergeGhostIntoExistingPerson(
     if (error) return mergeStepFailed("prepayment_plan.advancer_person_id", error.message);
   }
 
+  // 7c. Freigegebene Zahlungsdaten: `payer_ids` ist ein Array ohne FK. Ohne
+  // Umhängen verlöre die zusammengeführte Person ihre Freigabe.
+  {
+    const { data: rows, error } = await supabase
+      .from("trip_payment_details")
+      .select("person_id, purpose, payer_ids")
+      .eq("trip_id", tripId);
+    if (error) return mergeStepFailed("trip_payment_details.select", error.message);
+    for (const row of rows ?? []) {
+      const ids = row.payer_ids as string[];
+      if (!ids.includes(ghostId)) continue;
+      const { error: upErr } = await supabase
+        .from("trip_payment_details")
+        .update({ payer_ids: [...new Set(ids.map((id) => (id === ghostId ? realId : id)))] })
+        .eq("trip_id", tripId)
+        .eq("person_id", row.person_id)
+        .eq("purpose", row.purpose);
+      if (upErr) return mergeStepFailed("trip_payment_details.payer_ids", upErr.message);
+    }
+  }
+
   // 8. Ghost-Person + persons_private löschen
   {
     const { error } = await supabase.from("persons_private").delete().eq("person_id", ghostId);

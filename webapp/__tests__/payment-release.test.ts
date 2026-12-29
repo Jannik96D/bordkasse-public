@@ -157,14 +157,12 @@ describe("freigeben", () => {
     expect(JSON.stringify(f.writes)).not.toMatch(/DE89|4915112345678|Müller/);
     expect(openPaymentDetails(`${TRIP}:${ANNA}`, saved.sealed as string)).toMatchObject({ iban: IBAN, weroId: "+4915112345678" });
   });
-  it("Personen ohne Login bekommen keine Freigabe (der Skipper könnte sich als sie anmelden)", async () => {
+  it("auch Personen ohne Login werden freigegeben (sichtbar nach der ersten Anmeldung)", async () => {
     ghosts = [CLARA];
     const f = setup();
     debts[TRIP].push(debt(CLARA, ANNA));
-    expect((await release({ paypal: "annaM", payer_ids: [CLARA] })).status).toBe("error");
     expect(await release({ paypal: "annaM", payer_ids: [BEN, CLARA] })).toEqual({ status: "ok" });
-    expect(f.rows("trip_payment_details")[0].payer_ids).toEqual([BEN]);
-    expect((await extendPaymentRelease(TRIP, [CLARA])).ok).toBe(false);
+    expect(f.rows("trip_payment_details")[0].payer_ids).toEqual([BEN, CLARA]);
   });
   it("wer nur anderen etwas schuldet, bekommt keine Freigabe", async () => {
     const f = setup();

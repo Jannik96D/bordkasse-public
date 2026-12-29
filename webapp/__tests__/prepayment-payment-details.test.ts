@@ -174,13 +174,11 @@ describe("eintragen und freigeben", () => {
     as(CLARA);
     expect(await loadOwnPaymentDetails(TRIP)).toBeNull();
   });
-  it("Personen ohne Login bekommen keine Freigabe", async () => {
+  it("auch Personen ohne Login werden freigegeben", async () => {
     ghosts = [CLARA];
     const f = setup({ trip_payment_details: [] });
-    expect((await save({ wero: "0151 12345678" }, [CLARA])).status).toBe("error");
     expect(await save({ wero: "0151 12345678" })).toEqual({ status: "ok" });
-    expect(f.rows("trip_payment_details")[0].payer_ids).toEqual([BEN]);
-    expect((await extendPaymentRelease(TRIP, [CLARA], "prepayment")).ok).toBe(false);
+    expect(f.rows("trip_payment_details")[0].payer_ids).toEqual([BEN, CLARA]);
   });
   it("wer nichts vorstreckt, kann nichts eintragen, auch nicht der Skipper für andere", async () => {
     const f = setup({ trip_payment_details: [] });

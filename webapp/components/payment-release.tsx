@@ -27,7 +27,7 @@ const secondary =
 export function PaymentRelease({
   tripId,
   purpose = "settlement",
-  payers: all,
+  payers,
   releasedTo,
   changed = false,
 }: {
@@ -46,14 +46,12 @@ export function PaymentRelease({
   const { confirm, confirmDialog } = useConfirm();
   const { show } = useToast();
 
-  const payers = all.filter((p) => p.hasLogin);
-  const noLogin = all.filter((p) => !p.hasLogin);
-  // Ohne Login kann niemand die Daten abrufen (und der Skipper könnte sich als
-  // diese Person anmelden): siehe confirmedPayers.
+  const noLogin = payers.filter((p) => !p.hasLogin);
   const noLoginHint = noLogin.length > 0 && (
     <p className="mt-2 text-ink-soft">
-      {list(noLogin.map((p) => p.name))} {noLogin.length === 1 ? "hat" : "haben"} sich noch nicht angemeldet. Sag dort
-      selbst Bescheid, wohin das Geld gehen soll.
+      {list(noLogin.map((p) => p.name))} {noLogin.length === 1 ? "hat" : "haben"} sich noch nicht angemeldet. Was du
+      freigibst, ist nach der ersten Anmeldung sichtbar. Ohne hinterlegte E-Mail-Adresse geht das nicht, sag dann
+      selbst Bescheid.
     </p>
   );
   const changedHint = changed && (
@@ -61,15 +59,15 @@ export function PaymentRelease({
   );
 
   if (releasedTo === null) {
-    if (all.length === 0) return null;
+    if (payers.length === 0) return null;
     return (
       <div className={box}>
         <p>
-          Du bekommst Geld von <strong>{list(all.map((p) => p.name))}</strong>.
+          Du bekommst Geld von <strong>{list(payers.map((p) => p.name))}</strong>.
         </p>
         {noLoginHint}
-        {payers.length > 0 && changedHint}
-        {payers.length === 0 ? null : open ? (
+        {changedHint}
+        {open ? (
           <ReleaseForm tripId={tripId} purpose={purpose} payers={payers} defaults={defaults} onClose={() => setOpen(false)} />
         ) : (
           <button type="button" disabled={pending}
