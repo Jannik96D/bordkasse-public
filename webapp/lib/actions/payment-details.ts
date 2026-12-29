@@ -82,21 +82,16 @@ async function owingMe(supabase: Admin, tripId: string, me: string, purpose: Pay
 }
 
 /**
- * Nur wer mir gerade wirklich etwas schuldet, im Formular ausgewählt wurde UND
- * sich schon einmal angemeldet hat. Bei Personen ohne Login kann der Skipper
- * Name und E-Mail-Adresse ändern und sich dann als sie anmelden: eine Freigabe
- * an sie wäre eine an ihn.
+ * Nur wer mir gerade wirklich etwas schuldet UND im Formular ausgewählt wurde.
+ * Auch ohne Login: die Person sieht die Daten nach ihrer ersten Anmeldung ohne
+ * weitere Freigabe. In Kauf genommen (Entscheidung Nutzer): bis dahin kann der
+ * Skipper ihre E-Mail-Adresse ändern und sich als sie anmelden.
  */
-async function confirmedPayers(
+async function chosenPayers(
   supabase: Admin, tripId: string, me: string, purpose: PaymentPurpose, chosen: unknown[],
 ): Promise<string[]> {
   const asked = new Set(chosen.filter((v): v is string => typeof v === "string"));
-  const ids = [...new Set(await owingMe(supabase, tripId, me, purpose))].filter((id) => asked.has(id));
-  if (ids.length === 0) return [];
-  const { data, error } = await supabase.from("persons").select("id").in("id", ids).not("auth_user_id", "is", null);
-  if (error) throw new Error(error.code ?? "unbekannt");
-  const withLogin = new Set((data ?? []).map((p) => p.id as string));
-  return ids.filter((id) => withLogin.has(id));
+  return [...new Set(await owingMe(supabase, tripId, me, purpose))].filter((id) => asked.has(id));
 }
 
 const NO_PAYERS = "Bitte wähle mindestens eine Person aus, die dir gerade Geld schuldet. Stimmt die Liste nicht mehr, lade die Seite neu.";
@@ -148,7 +143,7 @@ export async function releasePaymentDetails(_prev: ReleaseState, formData: FormD
   const g = await memberGuard(formData.get("trip_id"), purpose === "settlement");
   if (!g.ok) return { status: "error", message: g.message };
   try {
-    const payers = await confirmedPayers(g.supabase, g.tripId, g.me, purpose, formData.getAll("payer_ids"));
+    const payers = await chosenPayers(g.supabase, g.tripId, g.me, purpose, formData.getAll("payer_ids"));
     if (payers.length === 0) return { status: "error", message: NO_PAYERS };
     const sealed = sealPaymentDetails(purpose === "prepayment" ? prepaymentSealContext(g.tripId, g.me) : `${g.tripId}:${g.me}`, details);
     if (!sealed) {
@@ -182,7 +177,7 @@ export async function extendPaymentRelease(
     if (error) throw new Error(error.code ?? "unbekannt");
     if (!row) return { ok: false, message: "Deine Zahlungsdaten sind schon gelöscht. Bitte lade die Seite neu." };
     const before = row.payer_ids as string[];
-    const added = (await confirmedPayers(g.supabase, g.tripId, g.me, purpose, Array.isArray(payerIds) ? payerIds : []))
+    const added = (await chosenPayers(g.supabase, g.tripId, g.me, purpose, Array.isArray(payerIds) ? payerIds : []))
       .filter((id) => !before.includes(id));
     if (added.length === 0) return { ok: false, message: NO_PAYERS };
     const { data: saved, error: upErr } = await g.supabase

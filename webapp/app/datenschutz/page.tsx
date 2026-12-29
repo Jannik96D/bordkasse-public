@@ -58,7 +58,7 @@ export default function DatenschutzPage() {
               du für diesen Törn Wero-Kontakt (Handynummer oder E-Mail-Adresse), IBAN mit
               Kontoinhaber oder PayPal.Me-Name eingeben, wenn du etwas vorstreckst oder nach der
               Abrechnung. Sehen können sie nur die Personen, für die du sie freigibst und die dir
-              Geld schulden. Die Daten werden verschlüsselt gespeichert, stehen in keiner Mail und
+              Geld schulden, auch wenn sie sich erst nach der Freigabe zum ersten Mal anmelden. Die Daten werden verschlüsselt gespeichert, stehen in keiner Mail und
               lassen sich jederzeit von dir löschen. In Sicherungskopien können sie danach noch
               eine Zeit lang verschlüsselt enthalten sein.
             </li>
