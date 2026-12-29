@@ -17,9 +17,11 @@ import { countPendingPayments, getPrepaymentPoolBalances } from "@/lib/queries/p
 import { getItemPotBalances, getItems } from "@/lib/queries/prepayment-items";
 import { getSurpluses } from "@/lib/queries/surplus";
 
+const TripName = z.string().trim().min(2, "Name muss mindestens 2 Zeichen haben.").max(80, "Höchstens 80 Zeichen.");
+
 const TripSchema = z
   .object({
-    name: z.string().trim().min(2, "Name muss mindestens 2 Zeichen haben.").max(80),
+    name: TripName,
     start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum-Format YYYY-MM-DD."),
     end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Datum-Format YYYY-MM-DD."),
     ship_name: z.string().trim().max(80).optional().or(z.literal("")),
@@ -260,6 +262,51 @@ export async function updateTripDates(
   revalidatePath("/");
   revalidatePath(`/trips/${tripId}`);
   revalidatePath(`/trips/${tripId}/settings`);
+  return { status: "ok" };
+}
+
+export type NameUpdateState =
+  | { status: "idle" }
+  | { status: "ok" }
+  | { status: "error"; message: string };
+
+/** Törn-/Reisename nachträglich ändern. Archivierte Törns sind schreibgeschützt. */
+export async function updateTripName(
+  _prev: NameUpdateState,
+  formData: FormData,
+): Promise<NameUpdateState> {
+  const tripId = formData.get("trip_id")?.toString() ?? "";
+  if (!tripId) return { status: "error", message: "Törn-ID fehlt." };
+  const auth = await requireSkipperOrAdmin(tripId);
+  if (!auth.ok) return { status: "error", message: auth.message };
+
+  const parsed = TripName.safeParse(formData.get("name"));
+  if (!parsed.success) {
+    return { status: "error", message: parsed.error.issues[0]?.message ?? "Ungültige Eingabe." };
+  }
+
+  const supabase = createAdminClient();
+  const archivedCheck = await assertTripNotArchived(supabase, tripId);
+  if (!archivedCheck.ok) return { status: "error", message: archivedCheck.message };
+
+  const { error } = await supabase.from("trips").update({ name: parsed.data }).eq("id", tripId);
+  if (error) {
+    return { status: "error", message: dbErr(error, "Speichern fehlgeschlagen. Bitte erneut versuchen.") };
+  }
+
+  await logAudit(supabase, {
+    table_name: "trips",
+    operation: "UPDATE",
+    record_id: tripId,
+    trip_id: tripId,
+    actor_person_id: auth.personId,
+    // Ohne den Text selbst: Törnnamen können Personennamen enthalten.
+    payload: { name_changed: true },
+  });
+  revalidatePath("/");
+  revalidatePath("/stats");
+  // "layout": der Name steht in der Kopfzeile aller Törn-Seiten.
+  revalidatePath(`/trips/${tripId}`, "layout");
   return { status: "ok" };
 }
 
